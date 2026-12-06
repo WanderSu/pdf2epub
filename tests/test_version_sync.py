@@ -20,8 +20,9 @@ SAMPLE = {
     "desktop/src-tauri/tauri.conf.json": '{\n  "productName": "pdf2epub",\n  "version": "0.2.3",\n  "identifier": "com.x.y"\n}\n',
     "desktop/src-tauri/Cargo.toml": '[package]\nname = "desktop"\nversion = "0.2.3"\nedition = "2021"\n',
     "desktop/src/types.ts": 'export const APP_VERSION = "v0.2.3";\n',
-    "README.md": "下载 `pdf2epub-v0.2.3-win-x64.zip` 并解压。\n",
-    "README.zh-CN.md": "下载 `pdf2epub-v0.2.3-win-x64.zip` 并解压。\n",
+    # README 同时给出安装包与绿色包两个文件名:两个都得跟着版本走
+    "README.md": "安装 `pdf2epub-v0.2.3-win-x64-setup.exe`,或解压 `pdf2epub-v0.2.3-win-x64.zip`。\n",
+    "README.zh-CN.md": "安装 `pdf2epub-v0.2.3-win-x64-setup.exe`,或解压 `pdf2epub-v0.2.3-win-x64.zip`。\n",
 }
 
 
@@ -48,6 +49,29 @@ def test_check_versions_detects_mismatch(tmp_path: Path) -> None:
     consistent, versions = check_versions(tmp_path)
     assert consistent is False
     assert versions["pyproject.toml"] == "0.1.0"
+
+
+def test_readme_installer_and_zip_are_both_synced(tmp_path: Path) -> None:
+    """README 里安装包名和绿色包名是两处,只同步 .zip 会让下载引导半新半旧。"""
+    _make_tree(tmp_path)
+    changes = write_versions("0.2.4", tmp_path)
+    assert changes["README.md"] == ("0.2.3", "0.2.4")
+    for rel in ("README.md", "README.zh-CN.md"):
+        text = (tmp_path / rel).read_text(encoding="utf-8")
+        assert "pdf2epub-v0.2.4-win-x64-setup.exe" in text
+        assert "pdf2epub-v0.2.4-win-x64.zip" in text
+        assert "v0.2.3" not in text
+
+
+def test_check_versions_detects_a_stale_file_name(tmp_path: Path) -> None:
+    """安装包写了旧版本、绿色包写了新版本:守卫必须报不一致,不能只看第一处。"""
+    _make_tree(tmp_path)
+    (tmp_path / "README.zh-CN.md").write_text(
+        "安装 `pdf2epub-v0.2.2-win-x64-setup.exe`,或解压 `pdf2epub-v0.2.3-win-x64.zip`。\n",
+        encoding="utf-8")
+    consistent, versions = check_versions(tmp_path)
+    assert consistent is False
+    assert versions["README.zh-CN.md"].startswith("<不一致")
 
 
 def test_write_versions_syncs_all(tmp_path: Path) -> None:

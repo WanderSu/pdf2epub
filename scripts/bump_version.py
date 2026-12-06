@@ -44,13 +44,15 @@ TARGETS: tuple[tuple[str, str, str], ...] = (
     ("desktop/src/types.ts",
      r'APP_VERSION\s*=\s*"v([^"]+)"',
      'APP_VERSION = "v{v}"'),
-    # README 里的发布包文件名(下载引导),不同步会指向旧版本
+    # README 里的发布包文件名(下载引导):安装包和绿色包都要同步 —— 只盯 .zip
+    # 时,安装包名会停在上一个版本,下载引导半新半旧。同一文件里可能出现多次,
+    # 所以下面按「全部命中」处理,不做只换第一处。
     ("README.md",
-     r'pdf2epub-v(\d+\.\d+\.\d+)-win-x64\.zip',
-     'pdf2epub-v{v}-win-x64.zip'),
+     r'pdf2epub-v(?P<v>\d+\.\d+\.\d+)-win-x64(?P<tail>\.zip|-setup\.exe)',
+     'pdf2epub-v{v}-win-x64{tail}'),
     ("README.zh-CN.md",
-     r'pdf2epub-v(\d+\.\d+\.\d+)-win-x64\.zip',
-     'pdf2epub-v{v}-win-x64.zip'),
+     r'pdf2epub-v(?P<v>\d+\.\d+\.\d+)-win-x64(?P<tail>\.zip|-setup\.exe)',
+     'pdf2epub-v{v}-win-x64{tail}'),
 )
 
 SEMVER_RE = re.compile(r"^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$")
@@ -61,6 +63,12 @@ def _matched_version(m: re.Match[str]) -> str:
     return m.group("v") if "v" in m.groupdict() else m.group(1)
 
 
+def _render(m: re.Match[str], template: str, new: str) -> str:
+    """按模板重写一处命中;命名组原样带回(``nl`` 换行、``tail`` 文件名后缀)。"""
+    groups = {k: (v or "") for k, v in m.groupdict().items()}
+    return template.format(v=new, nl=groups.get("nl") or "\n", tail=groups.get("tail", ""))
+
+
 def read_versions(root: Path = PROJECT_ROOT) -> dict[str, str]:
     """读取各处的当前版本号(文件缺失 → 值为 "<缺失>")。"""
     versions: dict[str, str] = {}
@@ -69,8 +77,14 @@ def read_versions(root: Path = PROJECT_ROOT) -> dict[str, str]:
         if not path.exists():
             versions[rel] = "<缺失>"
             continue
-        m = re.search(pattern, path.read_text(encoding="utf-8"))
-        versions[rel] = _matched_version(m) if m else "<未找到>"
+        matches = list(re.finditer(pattern, path.read_text(encoding="utf-8")))
+        if not matches:
+            versions[rel] = "<未找到>"
+            continue
+        found = sorted({_matched_version(m) for m in matches})
+        # 同一文件里出现两个版本号(比如 README 的安装包写了旧的)→ 不算一致,
+        # 直接报出来,别让守卫在「第一个数字对」时放行。
+        versions[rel] = found[0] if len(found) == 1 else "<不一致:" + "/".join(found) + ">"
     return versions
 
 
@@ -91,15 +105,15 @@ def write_versions(new: str, root: Path = PROJECT_ROOT) -> dict[str, tuple[str, 
         if not path.exists():
             raise FileNotFoundError(f"版本目标文件不存在: {path}")
         text = path.read_bytes().decode("utf-8")
-        m = re.search(pattern, text)
-        if m is None:
+        matches = list(re.finditer(pattern, text))
+        if not matches:
             raise ValueError(f"在 {rel} 中找不到版本号(正则不匹配,文件结构变了?)")
-        old = _matched_version(m)
-        if old == new:
-            changes[rel] = (old, new)
+        found = sorted({_matched_version(m) for m in matches})
+        old = found[0] if len(found) == 1 else "/".join(found)
+        if found == [new]:
+            changes[rel] = (new, new)
             continue
-        updated = text[:m.start()] + template.format(
-            v=new, nl=(m.groupdict().get("nl") or "\n")) + text[m.end():]
+        updated = re.sub(pattern, lambda m: _render(m, template, new), text)
         path.write_bytes(updated.encode("utf-8"))
         changes[rel] = (old, new)
     return changes
