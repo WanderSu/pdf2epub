@@ -75,6 +75,10 @@ struct AiEditItem {
     /// 原文里这段片段的前后文(去标签),供审核时不翻全文也能判断。
     before: String,
     after: String,
+    /// 来自「按页重发」时的页范围标签(如 `3-5`);整章请求为 None。
+    scope: Option<String>,
+    /// 页范围涉及的页码;重发同一批页时用它替换旧条目,不会越重发越多。
+    scope_pages: Vec<u32>,
 }
 
 #[derive(Clone)]
@@ -2333,6 +2337,143 @@ fn xhtml_text_excerpt(xhtml: &str, max_bytes: usize) -> String {
     truncate_utf8(&xhtml_text(xhtml), max_bytes).to_string()
 }
 
+// ---------- 按页重发(v0.6.4) ----------
+//
+// 引擎在 book.md / EPUB 的每一页起点写了 `<!-- page N -->`(跨页段可能是
+// `<!-- page 4-5 ocr -->`)。这里只认这些注释,不猜段落属于哪一页:没有
+// 注释的章节就如实说「无法按页重发」,退回整章重发。
+
+#[derive(Clone)]
+struct PageMarker {
+    at: usize,
+    end: usize,
+    pages: Vec<u32>,
+}
+
+#[derive(Clone)]
+struct PageSpan {
+    start: usize,
+    end: usize,
+    pages: Vec<u32>,
+    label: String,
+}
+
+fn parse_page_numbers(spec: &str) -> Option<Vec<u32>> {
+    let mut pages = Vec::new();
+    for part in spec.split(',') {
+        let part = part.trim();
+        if part.is_empty() {
+            continue;
+        }
+        match part.split_once('-') {
+            Some((a, b)) => {
+                let a: u32 = a.trim().parse().ok()?;
+                let b: u32 = b.trim().parse().ok()?;
+                if a == 0 || b < a || b - a > 400 {
+                    return None;
+                }
+                pages.extend(a..=b);
+            }
+            None => pages.push(part.parse::<u32>().ok()?),
+        }
+    }
+    if pages.is_empty() { None } else { Some(pages) }
+}
+
+/// 把页码压成 `3` / `3-5` / `3,7` 这样的标签。
+fn pages_label(pages: &[u32]) -> String {
+    let mut v = pages.to_vec();
+    v.sort_unstable();
+    v.dedup();
+    let mut parts: Vec<String> = Vec::new();
+    let mut i = 0usize;
+    while i < v.len() {
+        let start = v[i];
+        let mut end = start;
+        while i + 1 < v.len() && v[i + 1] == end + 1 {
+            i += 1;
+            end = v[i];
+        }
+        parts.push(if end == start { start.to_string() } else { format!("{start}-{end}") });
+        i += 1;
+    }
+    parts.join(",")
+}
+
+fn page_markers(xhtml: &str) -> Vec<PageMarker> {
+    let mut out = Vec::new();
+    let mut search = 0usize;
+    while let Some(rel) = xhtml[search..].find("<!--") {
+        let at = search + rel;
+        let Some(end_rel) = xhtml[at..].find("-->") else { break };
+        let end = at + end_rel + 3;
+        let body = xhtml[at + 4..end - 3].trim();
+        if body.starts_with("page") {
+            let pages = if body.starts_with("page-group") {
+                Vec::new()
+            } else {
+                body["page".len()..]
+                    .trim_start()
+                    .split_whitespace()
+                    .next()
+                    .and_then(parse_page_numbers)
+                    .unwrap_or_default()
+            };
+            out.push(PageMarker { at, end, pages });
+        }
+        search = end;
+    }
+    out
+}
+
+/// 把一章 XHTML 切成页段。首条注释之前的内容按「第一条注释的起始页倒推」:
+/// 首条是第 2 页,前面就是第 1 页;首条是第 5 页,前面就是 1-4 页。推不出
+/// (首条就是第 1 页、或 `page-group`)时页码留空,界面不让选。
+fn page_spans(xhtml: &str) -> Vec<PageSpan> {
+    let markers = page_markers(xhtml);
+    let mut spans: Vec<PageSpan> = Vec::new();
+    let mut cursor = 0usize;
+    let mut pages: Vec<u32> = markers
+        .first()
+        .and_then(|m| m.pages.first().copied())
+        .filter(|n| *n > 1)
+        .map(|n| (1..n).collect())
+        .unwrap_or_default();
+    for m in &markers {
+        if m.at > cursor {
+            let text = &xhtml[cursor..m.at];
+            if !text.trim().is_empty() {
+                spans.push(PageSpan {
+                    start: cursor,
+                    end: m.at,
+                    pages: pages.clone(),
+                    label: span_label(&pages),
+                });
+            }
+        }
+        cursor = m.end;
+        pages = m.pages.clone();
+    }
+    if cursor < xhtml.len() && !xhtml[cursor..].trim().is_empty() {
+        spans.push(PageSpan {
+            start: cursor,
+            end: xhtml.len(),
+            pages: pages.clone(),
+            label: span_label(&pages),
+        });
+    }
+    spans
+}
+
+fn span_label(pages: &[u32]) -> String {
+    if pages.is_empty() {
+        "未标注页".to_string()
+    } else {
+        format!("第 {} 页", pages_label(pages))
+    }
+}
+
+
 /// 结构文件不交给模型：目录、封面、扉页被改写只会让包坏掉。
 fn ai_is_structural(name: &str) -> bool {
     let base = name.rsplit('/').next().unwrap_or(name).to_ascii_lowercase();
@@ -2911,6 +3052,8 @@ fn process_ai_chapter(
             note,
             before,
             after,
+            scope: None,
+            scope_pages: Vec::new(),
         });
     }
     if !notes.is_empty() {
@@ -3215,6 +3358,186 @@ async fn ai_rerun_chapter(app: AppHandle, job_id: String, chapter: String) -> Re
     fresh.path = slot.path.clone();
     *slot = fresh;
     Ok(slot.view())
+}
+
+/// 列出这一章可选的页段(来自 XHTML 的 `<!-- page N -->` 注释)。
+/// 没有页码注释就返回 `available=false`:不猜段落属于哪一页。
+#[tauri::command]
+fn ai_chapter_pages(app: AppHandle, job_id: String, chapter: String) -> Result<serde_json::Value, String> {
+    let state = app.state::<AiJobs>();
+    let jobs = state.entries.lock().unwrap();
+    let job = jobs.get(&job_id).ok_or("审核任务已失效,请重新生成")?;
+    let ch = job
+        .chapters
+        .iter()
+        .find(|c| c.path == chapter)
+        .ok_or_else(|| format!("任务中没有这一章: {chapter}"))?;
+    if ch.original.is_empty() {
+        return Ok(serde_json::json!({
+            "available": false,
+            "note": "这一章没有送校对(或已跳过),无法按页重发。",
+            "pages": [],
+        }));
+    }
+    let spans = page_spans(&ch.original);
+    if spans.is_empty() || spans.iter().all(|s| s.pages.is_empty()) {
+        return Ok(serde_json::json!({
+            "available": false,
+            "note": "这一章的 XHTML 里没有页码注释,无法按页重发;请用整章重发。",
+            "pages": [],
+        }));
+    }
+    let pages: Vec<serde_json::Value> = spans
+        .iter()
+        .map(|s| {
+            serde_json::json!({
+                "label": s.label,
+                "pages": s.pages,
+                "chars": xhtml_text(&ch.original[s.start..s.end]).chars().count(),
+                "selectable": !s.pages.is_empty(),
+            })
+        })
+        .collect();
+    Ok(serde_json::json!({ "available": true, "note": "", "pages": pages }))
+}
+
+/// 把按页重发拿到的条目并入章节:同页范围先删旧条目(重做不是叠加),
+/// 再按**整章正文**复核唯一命中与标签配对。返回并入的条数。
+fn merge_page_items(
+    ch: &mut AiJobChapter,
+    items: Vec<AiEditItem>,
+    pages: &[u32],
+    range: &str,
+    id_prefix: &str,
+) -> usize {
+    ch.items.retain(|i| !i.scope_pages.iter().any(|p| pages.contains(p)));
+    let mut merged = 0usize;
+    for (idx, mut item) in items.into_iter().enumerate() {
+        item.id = format!("{id_prefix}-{idx}");
+        item.scope = Some(range.to_string());
+        item.scope_pages = pages.to_vec();
+        if item.status != "skipped" {
+            let hits = ch.original.matches(&item.find).count();
+            if hits != 1 {
+                item.status = "skipped".into();
+                item.note = Some(if hits == 0 {
+                    "这条替换在整章正文里找不到".into()
+                } else {
+                    "这条替换在整章正文里不止一处匹配".into()
+                });
+            } else if !is_well_formed(&ch.original.replacen(&item.find, &item.replace, 1)) {
+                item.status = "skipped".into();
+                item.note = Some("这条修改会让整章标签失配,已丢弃".into());
+            }
+        }
+        merged += 1;
+        ch.items.push(item);
+    }
+    merged
+}
+
+/// 只把**选中的页段**送给模型重新校对。整章重发会让已审核的其他页全部作废;
+/// 按页重发把结果作为带页范围的新条目并入本章,其余审核决定原样保留。
+///
+/// 同范围重发是「重做」而不是「叠加」:先删掉落在这些页上的旧条目。
+#[tauri::command]
+async fn ai_rerun_pages(
+    app: AppHandle,
+    job_id: String,
+    chapter: String,
+    pages: Vec<u32>,
+) -> Result<AiChapterView, String> {
+    if pages.is_empty() {
+        return Err("请先选择要重发的页".into());
+    }
+    let (api_url, model, instruction, temperature, max_tokens, book, original, path) = {
+        let state = app.state::<AiJobs>();
+        let jobs = state.entries.lock().unwrap();
+        let job = jobs.get(&job_id).ok_or("审核任务已失效,请重新生成")?;
+        let target = job
+            .chapters
+            .iter()
+            .find(|c| c.path == chapter)
+            .ok_or_else(|| format!("任务中没有这一章: {chapter}"))?;
+        if target.original.is_empty() {
+            return Err("这一章没有送校对(或已跳过),无法重发".into());
+        }
+        (
+            job.api_url.clone(),
+            job.model.clone(),
+            job.instruction.clone(),
+            job.temperature,
+            job.max_tokens,
+            job.book.clone(),
+            target.original.clone(),
+            target.path.clone(),
+        )
+    };
+    let spans = page_spans(&original);
+    if spans.is_empty() {
+        return Err("这一章的 XHTML 里没有页码注释,无法按页重发".into());
+    }
+    let mut selected: Vec<&PageSpan> = spans
+        .iter()
+        .filter(|s| s.pages.iter().any(|p| pages.contains(p)))
+        .collect();
+    if selected.is_empty() {
+        return Err("选中的页不在这一章的页码注释里".into());
+    }
+    selected.sort_by_key(|s| s.start);
+    let range = pages_label(&pages);
+    let mut slice = String::new();
+    for s in &selected {
+        slice.push_str(&original[s.start..s.end]);
+    }
+    let scoped_instruction = format!(
+        "{instruction}\n本次只处理第 {range} 页的片段(是一章的一部分,不是整章);\
+         find 必须是这一片段里逐字出现的原文,只返回片段内的精确替换。"
+    );
+    let key = ai_key(&app)?;
+    let url = ai_chat_url(&api_url)?;
+    let doc_path = path.clone();
+    let fresh = tauri::async_runtime::spawn_blocking(move || {
+        let agent = ai_agent();
+        let doc = AiFile { path: doc_path, content: slice };
+        process_ai_chapter(
+            &agent, &url, &key, &model, temperature, max_tokens,
+            &book, &doc, &HashMap::new(), &scoped_instruction,
+        )
+    })
+    .await
+    .map_err(|e| format!("按页重发异常: {e}"))?;
+
+    // 请求层失败(截断/非 JSON/网络):不改任务,把原因交给界面重试。
+    if fresh.status == "failed" && fresh.items.is_empty() {
+        return Err(fresh.note.unwrap_or_else(|| format!("第 {range} 页重发失败")));
+    }
+
+    let state = app.state::<AiJobs>();
+    let mut jobs = state.entries.lock().unwrap();
+    let job = jobs.get_mut(&job_id).ok_or("审核任务已失效,请重新生成")?;
+    let ch = job
+        .chapters
+        .iter_mut()
+        .find(|c| c.path == chapter)
+        .ok_or("重发返回了不认识的章节")?;
+    // 同范围重发替换旧结果;其他页(整章或别的范围)的审核决定不动。
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0);
+    let merged = merge_page_items(ch, fresh.items, &pages, &range, &format!("p{stamp}"));
+    if ch.status == "failed" {
+        ch.status = "unchanged".into();
+        ch.note = None;
+    }
+    ch.base_note = Some(if merged == 0 {
+        format!("第 {range} 页重发:模型认为这些页无需改动")
+    } else {
+        format!("第 {range} 页重发:收到 {merged} 条修改")
+    });
+    rebuild_chapter(ch);
+    Ok(ch.view())
 }
 
 /// 整章接受/拒绝:只动还有选择余地的项(pending / accepted / rejected),跳过项永不变。
@@ -4587,6 +4910,8 @@ pub fn run() {
             ai_toggle_edit,
             ai_chapter_bulk,
             ai_rerun_chapter,
+            ai_chapter_pages,
+            ai_rerun_pages,
             ai_apply_preview,
             ai_presets,
             ai_save_preset,
@@ -5553,6 +5878,8 @@ mod tests {
             note: None,
             before: String::new(),
             after: String::new(),
+            scope: None,
+            scope_pages: Vec::new(),
         }
     }
 
@@ -5688,6 +6015,60 @@ mod tests {
         rebuild_chapter(&mut ch);
         assert_eq!(ch.items[1].status, "accepted");
         assert!(ch.rendered.contains("XYZ"));
+    }
+
+    #[test]
+    fn page_spans_follow_page_markers() {
+        let xhtml = "<html><body><p>第一页</p><!-- page 2 --><p>第二页</p>\
+                     <!-- page 3-4 ocr --><p>三四页</p><!-- page 4,6 ocr --><p>四六页</p></body></html>";
+        let spans = page_spans(xhtml);
+        assert_eq!(spans.len(), 4);
+        assert_eq!(spans[0].pages, vec![1], "首条注释是第 2 页 → 前面是第 1 页");
+        assert_eq!(spans[1].pages, vec![2]);
+        assert_eq!(spans[2].pages, vec![3, 4]);
+        assert_eq!(spans[3].pages, vec![4, 6]);
+        assert!(xhtml[spans[1].start..spans[1].end].contains("第二页"));
+    }
+
+    #[test]
+    fn page_spans_without_markers_are_not_guessable() {
+        let spans = page_spans("<html><body><p>没有页码注释</p></body></html>");
+        assert_eq!(spans.len(), 1);
+        assert!(spans[0].pages.is_empty(), "没有注释就不猜页码");
+    }
+
+    #[test]
+    fn pages_label_compresses_runs() {
+        assert_eq!(pages_label(&[3, 4, 5, 9]), "3-5,9");
+        assert_eq!(pages_label(&[2]), "2");
+        assert_eq!(pages_label(&[5, 3, 4]), "3-5");
+    }
+
+    #[test]
+    fn page_rerun_replaces_the_same_scope_and_keeps_other_pages() {
+        let mut stale = item("old", "甲 乙", "甲乙", "accepted");
+        stale.scope = Some("3".into());
+        stale.scope_pages = vec![3];
+        let mut ch = chapter_with(
+            "<html><body><p>甲 乙</p><p>丙丁</p></body></html>",
+            vec![stale],
+        );
+        let fresh = item("x", "丙丁", "丙丁戊", "accepted");
+        let merged = merge_page_items(&mut ch, vec![fresh], &[3], "3", "p1");
+        assert_eq!(merged, 1);
+        assert_eq!(ch.items.len(), 1, "同页旧条目被替换,别的页条目保留");
+        assert_eq!(ch.items[0].find, "丙丁");
+        assert_eq!(ch.items[0].scope.as_deref(), Some("3"));
+        assert_eq!(ch.items[0].scope_pages, vec![3]);
+    }
+
+    #[test]
+    fn page_rerun_skips_items_that_are_ambiguous_in_the_whole_chapter() {
+        let mut ch = chapter_with("<html><body><p>重复</p><p>重复</p></body></html>", vec![]);
+        let fresh = item("x", "重复", "唯一", "accepted");
+        merge_page_items(&mut ch, vec![fresh], &[2], "2", "p1");
+        assert_eq!(ch.items[0].status, "skipped");
+        assert!(ch.items[0].note.as_deref().unwrap_or("").contains("不止一处"));
     }
 
     #[test]
