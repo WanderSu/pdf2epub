@@ -9,6 +9,8 @@ use std::os::windows::process::CommandExt;
 
 use tauri::{AppHandle, Emitter, Manager, State};
 
+use base64::Engine as _;
+
 // ---------- 状态 ----------
 
 /// 全局状态:ebook-converter CLI 路径(可在设置中修改)
@@ -30,16 +32,13 @@ pub struct RunningTasks {
     pub procs: Mutex<HashMap<String, u32>>,
 }
 
-/// AI 预览只保存在内存中，确认前绝不触碰原 EPUB；应用重启后预览自然失效。
+/// AI 审核任务只保存在内存中:确认前绝不触碰原 EPUB,应用重启后自然失效。
+///
+/// 每个任务保存**每章原文与逐条修改项**:审核就是在这份快照上做的 ——
+/// 勾掉一条不必重新请求模型,也不会因为「重新生成」把已做的决定弄丢。
 #[derive(Default)]
-pub struct AiPreviews {
-    entries: Mutex<HashMap<String, AiPreview>>,
-}
-
-#[derive(Clone)]
-struct AiPreview {
-    source: String,
-    files: Vec<AiFile>,
+pub struct AiJobs {
+    entries: Mutex<HashMap<String, AiJob>>,
 }
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
@@ -48,36 +47,114 @@ struct AiFile {
     content: String,
 }
 
-#[derive(serde::Serialize)]
-struct AiPreviewResult {
+/// 优化预设:内置的是任务模板,自定义的由用户保存(与内置同权,可编辑可删除)。
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+struct AiPreset {
     id: String,
-    summary: String,
-    /// 实际读到的 work 上下文文件；没有则为 null，前端会如实告知用户。
-    context: Option<String>,
-    /// 实际使用的模型名：界面与另存标记都要如实显示这次是谁校的。
-    model: String,
-    /// 章数统计（含跳过与失败），界面顶栏直接显示，不再让用户自己数。
-    total: usize,
-    changed: usize,
-    chapters: Vec<AiChapter>,
+    name: String,
+    instruction: String,
+    #[serde(default)]
+    builtin: bool,
 }
 
-/// 一章的校对结果。status: changed / unchanged / failed / skipped。
+/// 一条可审核的修改项。`status` 只有四种:
+///
+/// * `accepted`  会写入新 EPUB;
+/// * `pending`   置信度偏低或缺少修改理由 —— **默认不写入**,等人工确认;
+/// * `rejected`  用户明确拒绝;
+/// * `skipped`   原文没能唯一命中 / 会破坏标签配对 —— 永远不写入,只记录原因。
+#[derive(Clone, serde::Serialize)]
+struct AiEditItem {
+    id: String,
+    find: String,
+    replace: String,
+    reason: Option<String>,
+    confidence: Option<f64>,
+    status: String,
+    note: Option<String>,
+    /// 原文里这段片段的前后文(去标签),供审核时不翻全文也能判断。
+    before: String,
+    after: String,
+}
+
+#[derive(Clone)]
+struct AiJobChapter {
+    path: String,
+    title: String,
+    original: String,
+    /// changed / unchanged / failed / skipped
+    status: String,
+    /// 本章这一轮请求本身的问题(截断、非 JSON、失败原因)。
+    /// 与 `note` 分开存:重建会重写审核统计,但请求层的事实不能因此消失。
+    base_note: Option<String>,
+    /// 按当前审核状态生成的一句摘要(待确认/拒绝/跳过多少条)。
+    note: Option<String>,
+    items: Vec<AiEditItem>,
+    before_text: String,
+    after_text: String,
+    /// 按当前审核结果重新生成的章节(只含 accepted 项)。
+    rendered: String,
+}
+
 #[derive(serde::Serialize, Clone)]
-struct AiChapter {
+struct AiChapterView {
     path: String,
     title: String,
     status: String,
     note: Option<String>,
-    /// 实际落地的替换条数与没能唯一命中的条数。
+    /// 已接受且能落地的条数 / 待确认 / 已拒绝 / 已跳过。
     edits: usize,
-    missed: usize,
+    pending: usize,
+    rejected: usize,
+    skipped: usize,
     before_chars: usize,
     after_chars: usize,
-    /// 去标签后的**全文**（编辑器式预览左右栏），不是摘录。
     before_text: String,
     after_text: String,
+    items: Vec<AiEditItem>,
 }
+
+#[derive(Clone)]
+struct AiJob {
+    id: String,
+    source: String,
+    provider: String,
+    api_url: String,
+    model: String,
+    preset_name: String,
+    instruction: String,
+    temperature: f64,
+    max_tokens: u32,
+    /// 送模型的书名与正文开头(重新请求某一章时用同一个上下文,结果才可比)
+    book: String,
+    chapters: Vec<AiJobChapter>,
+}
+
+#[derive(serde::Serialize)]
+struct AiPreviewResult {
+    id: String,
+    summary: String,
+    /// 实际读到的 work 上下文文件;没有则为 null,前端会如实告知用户。
+    context: Option<String>,
+    /// 本次任务实际使用的配置:复现时不必猜。
+    model: String,
+    provider: String,
+    api_url: String,
+    preset_name: String,
+    temperature: f64,
+    max_tokens: u32,
+    created_at: u64,
+    total: usize,
+    changed: usize,
+    failed: usize,
+    unchanged: usize,
+    skipped: usize,
+    accepted: usize,
+    pending: usize,
+    rejected: usize,
+    chapters: Vec<AiChapterView>,
+}
+
 
 /// 探测 ebook-converter 可执行文件,优先级:
 /// 1. 设置页传入的 cli_path(调用方传参)
@@ -2138,23 +2215,9 @@ fn truncate_utf8(text: &str, max_bytes: usize) -> &str {
 /// (引擎常见布局 `work/<书名>/out/xxx.epub` → `work/<书名>/book.md`)，
 /// 再退回 `work_roots()/<书名>/book.md`。找不到时返回空上下文，不阻断优化。
 fn ai_work_context(epub_path: &Path) -> (String, Option<String>) {
-    let mut candidates: Vec<PathBuf> = Vec::new();
-    if let Some(mut dir) = epub_path.parent().map(Path::to_path_buf) {
-        for _ in 0..3 {
-            candidates.push(dir.join("book.md"));
-            match dir.parent() {
-                Some(p) => dir = p.to_path_buf(),
-                None => break,
-            }
-        }
-    }
-    let stem = epub_path.file_stem().and_then(|s| s.to_str()).unwrap_or("book");
-    let work_name = sanitize_work_name(stem);
-    for root in work_roots() {
-        candidates.push(root.join(&work_name).join("book.md"));
-    }
-    for p in &candidates {
-        if let Ok(text) = std::fs::read_to_string(p) {
+    if let Some(dir) = ai_work_dir(epub_path) {
+        let p = dir.join("book.md");
+        if let Ok(text) = std::fs::read_to_string(&p) {
             return (truncate_utf8(&text, 160_000).to_string(), Some(p.display().to_string()));
         }
     }
@@ -2344,13 +2407,14 @@ fn ai_title_for(titles: &HashMap<String, String>, path: &str, content: &str) -> 
     })
 }
 
-/// 模型返回的一处改动：原文片段 → 替换片段。
+/// 模型返回的一处改动：原文片段 → 替换片段（截断救援也用它）。
 #[derive(serde::Deserialize, Clone)]
 struct AiEdit {
     find: String,
     replace: String,
 }
 
+#[cfg(test)]
 #[derive(serde::Deserialize, Default)]
 struct AiChapterReply {
     #[serde(default)]
@@ -2386,6 +2450,7 @@ fn strip_doctype(xhtml: &str) -> std::borrow::Cow<'_, str> {
 
 /// 逐条落地替换。`find` 必须**唯一命中**：0 次说明模型记错了原文，多次则改哪一处都
 /// 可能错 —— 两种情况都跳过并把数目报给用户，绝不猜位置。
+#[cfg(test)]
 struct AppliedEdits {
     content: String,
     applied: usize,
@@ -2394,6 +2459,7 @@ struct AppliedEdits {
     broke: usize,
 }
 
+#[cfg(test)]
 fn apply_ai_edits(original: &str, edits: &[AiEdit]) -> AppliedEdits {
     let mut content = original.to_string();
     let (mut applied, mut missed, mut broke) = (0usize, 0usize, 0usize);
@@ -2474,6 +2540,7 @@ fn salvage_edits(text: &str) -> Vec<AiEdit> {
 }
 
 /// 解析一章的模型输出。返回 (改动, 是否走了截断救援)。
+#[cfg(test)]
 fn parse_ai_edits(text: &str) -> (Vec<AiEdit>, bool) {
     let candidate = extract_ai_json(text).unwrap_or(text);
     if let Ok(reply) = serde_json::from_str::<AiChapterReply>(candidate) {
@@ -2481,6 +2548,161 @@ fn parse_ai_edits(text: &str) -> (Vec<AiEdit>, bool) {
     }
     (salvage_edits(candidate), true)
 }
+
+/// 模型返回的一处改动(带依据与置信度)。reason/confidence 缺失时按 `None` 处理,
+/// 由审核策略决定它是「直接接受」还是「等人工确认」—— 绝不替模型编置信度。
+#[derive(serde::Deserialize, Clone)]
+struct AiEditRaw {
+    find: String,
+    replace: String,
+    #[serde(default)]
+    reason: Option<String>,
+    #[serde(default)]
+    confidence: Option<f64>,
+}
+
+#[derive(serde::Deserialize, Default)]
+struct AiChapterReplyRaw {
+    #[serde(default)]
+    edits: Vec<AiEditRaw>,
+}
+
+/// 解析模型输出;截断救援时只有 find/replace,理由与置信度自然为空。
+fn parse_ai_reply(text: &str) -> (Vec<AiEditRaw>, bool) {
+    let candidate = extract_ai_json(text).unwrap_or(text);
+    if let Ok(reply) = serde_json::from_str::<AiChapterReplyRaw>(candidate) {
+        return (reply.edits, false);
+    }
+    let salvaged = salvage_edits(candidate)
+        .into_iter()
+        .map(|e| AiEditRaw { find: e.find, replace: e.replace, reason: None, confidence: None })
+        .collect();
+    (salvaged, true)
+}
+
+/// 改动前后面各保留一小段原文,供审核时判断「这条改的是哪儿」。
+fn ai_context(original: &str, find: &str) -> (String, String) {
+    let Some(pos) = original.find(find) else {
+        return (String::new(), String::new());
+    };
+    let mut start = pos.saturating_sub(160);
+    while start > 0 && !original.is_char_boundary(start) {
+        start -= 1;
+    }
+    let mut end = (pos + find.len() + 160).min(original.len());
+    while end < original.len() && !original.is_char_boundary(end) {
+        end += 1;
+    }
+    let before = ai_collapse_ws(&xhtml_text(&original[start..pos]));
+    let after = ai_collapse_ws(&xhtml_text(&original[pos + find.len()..end]));
+    (before, after)
+}
+
+/// 按当前审核结果重建一章。
+///
+/// 三条硬约束,任何一条不满足都只丢**那一条**,不猜位置:
+/// 1. `find` 必须在这一步的正文里唯一命中;被前一条改动影响而失配的,如实标成跳过;
+/// 2. 每条替换落地后 XML 必须仍良构;
+/// 3. 整章结果必须通过体积/结构守卫 —— 否则整章回退,并明确告诉用户。
+fn rebuild_chapter(ch: &mut AiJobChapter) {
+    if ch.status == "failed" || ch.status == "skipped" {
+        ch.after_text = ch.before_text.clone();
+        ch.rendered = ch.original.clone();
+        return;
+    }
+    // skipped 是「按当前正文算出来的」,不是用户的选择:每次重建都重新判定。
+    // 否则撤销掉前面那条冲突修改后,后面本来能落地的条目会永远停在跳过。
+    for item in ch.items.iter_mut() {
+        if item.status == "skipped" {
+            item.status = "accepted".into();
+            item.note = None;
+        }
+    }
+    let mut content = ch.original.clone();
+    let mut applied = 0usize;
+    for item in ch.items.iter_mut() {
+        if item.status != "accepted" {
+            continue;
+        }
+        let hits = content.matches(&item.find).count();
+        if item.find.trim().is_empty() || hits == 0 {
+            item.status = "skipped".into();
+            item.note = Some("这一步的正文里找不到这条片段(可能被前一条修改影响)".into());
+            continue;
+        }
+        if hits > 1 {
+            item.status = "skipped".into();
+            item.note = Some("原文中不止一处匹配,无法确定改哪一处".into());
+            continue;
+        }
+        let candidate = content.replacen(&item.find, &item.replace, 1);
+        if !is_well_formed(&candidate) {
+            item.status = "skipped".into();
+            item.note = Some("这条修改会让标签失配,已丢弃".into());
+            continue;
+        }
+        content = candidate;
+        applied += 1;
+    }
+    if applied > 0 && (!is_well_formed(&content) || !valid_xhtml_replacement(&ch.original, &content)) {
+        for item in ch.items.iter_mut() {
+            if item.status == "accepted" {
+                item.status = "skipped".into();
+                item.note = Some("本章修改未通过结构与体积校验,已撤销".into());
+            }
+        }
+        content = ch.original.clone();
+        ch.status = "failed".into();
+        ch.note = Some("本章修改未通过结构/体积校验,已全部撤销,原章保持不变".into());
+    }
+    ch.after_text = xhtml_text(&content);
+    ch.rendered = content;
+    if ch.status != "failed" {
+        ch.status = if applied > 0 { "changed".into() } else { "unchanged".into() };
+    }
+    if ch.status != "failed" {
+        let pending = ch.items.iter().filter(|i| i.status == "pending").count();
+        let rejected = ch.items.iter().filter(|i| i.status == "rejected").count();
+        let skipped = ch.items.iter().filter(|i| i.status == "skipped").count();
+        let mut notes: Vec<String> = Vec::new();
+        if pending > 0 {
+            notes.push(format!("{pending} 条修改缺少依据或置信度偏低,等待人工确认"));
+        }
+        if rejected > 0 {
+            notes.push(format!("{rejected} 条修改被拒绝"));
+        }
+        if skipped > 0 {
+            notes.push(format!("{skipped} 条修改无法安全落地,已跳过"));
+        }
+        ch.note = if notes.is_empty() { None } else { Some(notes.join("；")) };
+    }
+}
+
+impl AiJobChapter {
+    fn view(&self) -> AiChapterView {
+        let note = match (&self.base_note, &self.note) {
+            (Some(b), Some(n)) if b != n => Some(format!("{b}；{n}")),
+            (Some(b), _) => Some(b.clone()),
+            (None, n) => n.clone(),
+        };
+        AiChapterView {
+            path: self.path.clone(),
+            title: self.title.clone(),
+            status: self.status.clone(),
+            note,
+            edits: self.items.iter().filter(|i| i.status == "accepted").count(),
+            pending: self.items.iter().filter(|i| i.status == "pending").count(),
+            rejected: self.items.iter().filter(|i| i.status == "rejected").count(),
+            skipped: self.items.iter().filter(|i| i.status == "skipped").count(),
+            before_chars: self.before_text.chars().count(),
+            after_chars: self.after_text.chars().count(),
+            before_text: self.before_text.clone(),
+            after_text: self.after_text.clone(),
+            items: self.items.clone(),
+        }
+    }
+}
+
 
 fn ai_book_context(work: &str, epub_path: &Path) -> String {
     let stem = epub_path.file_stem().and_then(|s| s.to_str()).unwrap_or("book");
@@ -2492,18 +2714,26 @@ fn ai_book_context(work: &str, epub_path: &Path) -> String {
     }
 }
 
-fn ai_chapter_prompt(book: &str, doc: &AiFile) -> String {
+fn ai_chapter_prompt(book: &str, doc: &AiFile, instruction: &str) -> String {
     format!(
-        "你是 EPUB 校对编辑器。只修正这一章的 OCR 错误、错别字、多余空格与错误断行、\
-明显的标题层级错误。不得改写文风，不得删减或增补内容，不得改动标签、属性、id、class、\
-图片、链接、脚注锚点与数学公式。\n\
-返回方式：给出精确替换列表，不要整章重写。find 必须逐字出现在原文中且只出现一次；\
-find 尽量短（10–80 字）并逐字复制原文，空格与换行都要和原文一致，不要自行重排；需要跨标签时 find 可以带标签，但也必须与原文完全一致。replace 是替换后的片段。改动必须保持 XML 标签配对：拆段时每一段都要自带 <p>…</p>，绝不能留下未闭合的标签。\n\
-输出严格 JSON（不要 Markdown 代码块）：{{\"edits\":[{{\"find\":\"原文片段\",\"replace\":\"改后片段\"}}]}}；\
-没有可改的就输出 {{\"edits\":[]}}。\n\n{}\n\n待校对文件：{}\n{}",
+        "你是 EPUB 校对编辑器。{instruction}\n\
+        硬性约束：不得改写文风，不得删减或增补内容，不得改动标签、属性、id、class、\
+        图片、链接、脚注锚点与数学公式。\n\
+        返回方式：给出精确替换列表，不要整章重写。find 必须逐字出现在原文中且只出现一次；\
+        find 尽量短（10–80 字）并逐字复制原文，空格与换行都要和原文一致，不要自行重排；\
+        需要跨标签时 find 可以带标签，但也必须与原文完全一致。replace 是替换后的片段。\
+        改动必须保持 XML 标签配对：拆段时每一段都要自带 <p>…</p>，绝不能留下未闭合的标签。\n\
+        每条改动必须给出 reason（一句话说明依据，例如「明显的 OCR 错字」）与 confidence\
+        （0 到 1 的小数，表示你对该改动的把握；没有把握就不要改）。\n\
+        输出严格 JSON（不要 Markdown 代码块）：\
+        {{\"edits\":[{{\"find\":\"原文片段\",\"replace\":\"改后片段\",\"reason\":\"依据\",\"confidence\":0.92}}]}}；\
+        没有可改的就输出 {{\"edits\":[]}}。\n\n{}\n\n待校对文件：{}\n{}",
         book, doc.path, doc.content
     )
 }
+
+/// 低于这个置信度、或没给理由的改动默认不写入，等人工确认。
+const AI_AUTO_ACCEPT_CONFIDENCE: f64 = 0.70;
 
 /// 一次对话调用。`max_tokens` 显式给出：不给的话部分服务商默认只有几百 token，
 /// 输出被截断后错误却表现为「JSON 格式无效」，根因被藏起来。
@@ -2538,11 +2768,12 @@ fn ai_chat(
     key: &str,
     model: &str,
     prompt: &str,
+    temperature: f64,
     max_tokens: u32,
 ) -> Result<(String, Option<String>), String> {
     let mut body = serde_json::json!({
         "model": model,
-        "temperature": 0.1,
+        "temperature": temperature,
         "max_tokens": max_tokens,
         "stream": false,
         "response_format": { "type": "json_object" },
@@ -2587,39 +2818,45 @@ fn ai_chat(
 }
 
 /// 逐章校对：一章一次请求，失败只影响这一章。
+///
+/// 模型返回的每条改动都先做成**可审核项**：能唯一命中且不破坏结构的才进入
+/// accepted / pending，其余标成 skipped 并写明原因；本章内容按 accepted 项重建。
 fn process_ai_chapter(
     agent: &ureq::Agent,
     url: &str,
     key: &str,
     model: &str,
+    temperature: f64,
+    max_tokens: u32,
     book: &str,
     doc: &AiFile,
     titles: &HashMap<String, String>,
-) -> (AiChapter, Option<AiFile>) {
+    instruction: &str,
+) -> AiJobChapter {
     let title = ai_title_for(titles, &doc.path, &doc.content);
     let before_text = xhtml_text(&doc.content);
-    let mut chapter = AiChapter {
+    let mut chapter = AiJobChapter {
         path: doc.path.clone(),
         title,
+        original: doc.content.clone(),
         status: "failed".into(),
+        base_note: None,
         note: None,
-        edits: 0,
-        missed: 0,
-        before_chars: before_text.chars().count(),
-        after_chars: before_text.chars().count(),
+        items: Vec::new(),
         before_text: before_text.clone(),
         after_text: before_text,
+        rendered: doc.content.clone(),
     };
-    let prompt = ai_chapter_prompt(book, doc);
-    let (content, finish) = match ai_chat(agent, url, key, model, &prompt, 8192) {
+    let prompt = ai_chapter_prompt(book, doc, instruction);
+    let (content, finish) = match ai_chat(agent, url, key, model, &prompt, temperature, max_tokens) {
         Ok(v) => v,
         Err(e) => {
             chapter.note = Some(e);
-            return (chapter, None);
+            return chapter;
         }
     };
     let truncated = finish.as_deref() == Some("length");
-    let (edits, salvaged) = parse_ai_edits(&content);
+    let (edits, salvaged) = parse_ai_reply(&content);
     if edits.is_empty() {
         let looks_json = content.trim_start().starts_with('{');
         chapter.note = if truncated || salvaged {
@@ -2630,52 +2867,89 @@ fn process_ai_chapter(
             Some("模型没有返回约定的 JSON，本章已跳过".into())
         };
         chapter.status = if chapter.note.is_some() { "failed".into() } else { "unchanged".into() };
-        return (chapter, None);
+        return chapter;
     }
-    let applied = apply_ai_edits(&doc.content, &edits);
     let mut notes: Vec<String> = Vec::new();
     if truncated || salvaged {
-        notes.push("输出被截断，只应用了完整的那部分改动".into());
+        notes.push("输出被截断，只保留完整的那部分改动".into());
     }
-    if applied.missed > 0 {
-        notes.push(format!("{} 处改动没能在原文中唯一命中，已跳过", applied.missed));
+    for (idx, e) in edits.into_iter().enumerate() {
+        let (before, after) = ai_context(&doc.content, &e.find);
+        let mut status = "accepted";
+        let mut note: Option<String> = None;
+        if e.find.trim().is_empty() {
+            status = "skipped";
+            note = Some("模型给出的原文片段为空".into());
+        } else if doc.content.matches(&e.find).count() != 1 {
+            status = "skipped";
+            note = Some("原文中找不到唯一匹配，无法确定改哪一处".into());
+        } else if !is_well_formed(&doc.content.replacen(&e.find, &e.replace, 1)) {
+            status = "skipped";
+            note = Some("这条修改会让标签失配，已丢弃".into());
+        }
+        let confidence = e.confidence.map(|c| c.clamp(0.0, 1.0));
+        let has_reason = e.reason.as_deref().map(|r| !r.trim().is_empty()).unwrap_or(false);
+        if status == "accepted" {
+            if !has_reason {
+                status = "pending";
+                note = Some("没有给出修改理由，需人工确认".into());
+            } else if confidence.map(|c| c < AI_AUTO_ACCEPT_CONFIDENCE).unwrap_or(true) {
+                status = "pending";
+                note = Some(match confidence {
+                    Some(c) => format!("置信度 {c:.2} 偏低，需人工确认"),
+                    None => "没有给出置信度，需人工确认".into(),
+                });
+            }
+        }
+        chapter.items.push(AiEditItem {
+            id: format!("e{idx}"),
+            find: e.find,
+            replace: e.replace,
+            reason: e.reason,
+            confidence,
+            status: status.into(),
+            note,
+            before,
+            after,
+        });
     }
-    if applied.broke > 0 {
-        notes.push(format!("{} 处改动会破坏标签配对，已丢弃", applied.broke));
+    if !notes.is_empty() {
+        chapter.base_note = Some(notes.join("；"));
     }
-    if !is_well_formed(&applied.content) || !valid_xhtml_replacement(&doc.content, &applied.content) {
-        chapter.note = Some("AI 的改动破坏了章节结构，已整章拒绝以免内容丢失".into());
-        chapter.status = "failed".into();
-        return (chapter, None);
-    }
-    chapter.edits = applied.applied;
-    chapter.missed = applied.missed;
-    chapter.after_chars = xhtml_text(&applied.content).chars().count();
-    chapter.after_text = xhtml_text(&applied.content);
-    chapter.status = if applied.applied == 0 { "unchanged".into() } else { "changed".into() };
-    chapter.note = if notes.is_empty() { None } else { Some(notes.join("；")) };
-    let file = if applied.applied > 0 {
-        Some(AiFile { path: doc.path.clone(), content: applied.content })
-    } else {
-        None
-    };
-    (chapter, file)
+    rebuild_chapter(&mut chapter);
+    chapter
 }
 
 /// 逐章校对整本 EPUB：每章一次请求（3 路并发），进度通过 `ai-progress` 事件推给界面。
-/// 预览只存内存，确认前不写任何 EPUB；失败与跳过按章记录，不让一处失败拖垮整本。
+/// 任务只存内存，确认前不写任何 EPUB；失败与跳过按章记录，不让一处失败拖垮整本。
 #[tauri::command]
 async fn ai_optimize(
     app: AppHandle,
     epub: String,
     api_url: String,
     model: String,
+    provider: Option<String>,
+    preset_name: Option<String>,
+    instruction: Option<String>,
+    temperature: Option<f64>,
+    max_tokens: Option<u32>,
 ) -> Result<AiPreviewResult, String> {
     let key = ai_key(&app)?;
     let url = ai_chat_url(&api_url)?;
     if model.trim().is_empty() {
         return Err("请先填写 AI 模型名称".into());
     }
+    let temperature = temperature.unwrap_or(0.1).clamp(0.0, 2.0);
+    let max_tokens = max_tokens.unwrap_or(8192).clamp(512, 32768);
+    let instruction = instruction
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("只修正这一章的 OCR 错误、错别字、多余空格与错误断行、明显的标题层级错误")
+        .to_string();
+    let provider = provider.unwrap_or_default();
+    let preset_name = preset_name.unwrap_or_else(|| "自定义".into());
+
     let epub_path = PathBuf::from(&epub);
     let source_file = std::fs::File::open(&epub_path).map_err(|e| format!("无法打开 EPUB: {e}"))?;
     let mut zip = zip::ZipArchive::new(source_file).map_err(|e| format!("EPUB 不是有效 ZIP: {e}"))?;
@@ -2731,11 +3005,13 @@ async fn ai_optimize(
     let url_for_task = url.clone();
     let key_for_task = key.clone();
     let model_for_task = model.clone();
-    let (mut chapters, files) = tauri::async_runtime::spawn_blocking(move || {
+    let instruction_for_task = instruction.clone();
+    let book_for_task = book.clone();
+    let chapters = tauri::async_runtime::spawn_blocking(move || {
         let agent = ai_agent();
         let queue: Mutex<std::collections::VecDeque<(usize, AiFile)>> =
             Mutex::new(docs.into_iter().enumerate().collect());
-        let slots: Mutex<Vec<Option<(AiChapter, Option<AiFile>)>>> =
+        let slots: Mutex<Vec<Option<AiJobChapter>>> =
             Mutex::new((0..total).map(|_| None).collect());
         let _ = app_handle.emit("ai-progress", serde_json::json!({ "phase": "start", "total": total }));
         std::thread::scope(|scope| {
@@ -2743,14 +3019,17 @@ async fn ai_optimize(
                 scope.spawn(|| loop {
                     let job = queue.lock().unwrap().pop_front();
                     let Some((idx, doc)) = job else { break };
-                    let (chapter, file) = process_ai_chapter(
+                    let chapter = process_ai_chapter(
                         &agent,
                         &url_for_task,
                         &key_for_task,
                         &model_for_task,
-                        &book,
+                        temperature,
+                        max_tokens,
+                        &book_for_task,
                         &doc,
                         &titles,
+                        &instruction_for_task,
                     );
                     let _ = app_handle.emit(
                         "ai-progress",
@@ -2761,74 +3040,206 @@ async fn ai_optimize(
                             "path": chapter.path,
                             "title": chapter.title,
                             "status": chapter.status,
-                            "edits": chapter.edits,
-                            "before_chars": chapter.before_chars,
-                            "after_chars": chapter.after_chars,
+                            "edits": chapter.items.iter().filter(|i| i.status == "accepted").count(),
+                            "pending": chapter.items.iter().filter(|i| i.status == "pending").count(),
+                            "before_chars": chapter.before_text.chars().count(),
+                            "after_chars": chapter.after_text.chars().count(),
                             "note": chapter.note,
                         }),
                     );
-                    slots.lock().unwrap()[idx] = Some((chapter, file));
+                    slots.lock().unwrap()[idx] = Some(chapter);
                 });
             }
         });
-        let mut chapters: Vec<AiChapter> = Vec::new();
-        let mut files: Vec<AiFile> = Vec::new();
-        for slot in slots.into_inner().unwrap().into_iter().flatten() {
-            if let Some(f) = slot.1 {
-                files.push(f);
-            }
-            chapters.push(slot.0);
-        }
-        (chapters, files)
+        slots.into_inner().unwrap().into_iter().flatten().collect::<Vec<_>>()
     })
     .await
     .map_err(|e| format!("AI 优化中断: {e}"))?;
 
+    let mut chapters = chapters;
     for (path, note) in skipped {
-        chapters.push(AiChapter {
+        chapters.push(AiJobChapter {
             title: path.rsplit('/').next().unwrap_or(&path).to_string(),
             path,
+            original: String::new(),
             status: "skipped".into(),
+            base_note: None,
             note: Some(note),
-            edits: 0,
-            missed: 0,
-            before_chars: 0,
-            after_chars: 0,
+            items: Vec::new(),
             before_text: String::new(),
             after_text: String::new(),
+            rendered: String::new(),
         });
     }
     let changed = chapters.iter().filter(|c| c.status == "changed").count();
     let failed = chapters.iter().filter(|c| c.status == "failed").count();
     let unchanged = chapters.iter().filter(|c| c.status == "unchanged").count();
     let skipped_n = chapters.iter().filter(|c| c.status == "skipped").count();
-    let mut summary = format!("逐章校对完成：{changed} 章有改动，{unchanged} 章无需改动");
+    let accepted: usize = chapters.iter().map(|c| c.items.iter().filter(|i| i.status == "accepted").count()).sum();
+    let pending: usize = chapters.iter().map(|c| c.items.iter().filter(|i| i.status == "pending").count()).sum();
+    let rejected: usize = chapters.iter().map(|c| c.items.iter().filter(|i| i.status == "rejected").count()).sum();
+    let mut summary = format!("逐章校对完成：{changed} 章有待写入改动，{unchanged} 章无需改动");
     if failed > 0 {
         summary.push_str(&format!("，{failed} 章失败"));
     }
     if skipped_n > 0 {
         summary.push_str(&format!("，{skipped_n} 章跳过"));
     }
+    if pending > 0 {
+        summary.push_str(&format!("；{pending} 条改动置信度偏低或缺少依据，需人工确认后才写入"));
+    }
     if changed == 0 && failed > 0 {
         summary.push_str("；可以换个模型或缩短章节后重试，原文件未改动");
     }
-    let model_used = model.clone();
+
     let id = format!("{}-{}", now_secs(), std::process::id());
-    app.state::<AiPreviews>()
-        .entries
-        .lock()
-        .unwrap()
-        .insert(id.clone(), AiPreview { source: epub, files });
+    let created_at = now_secs();
+    let view: Vec<AiChapterView> = chapters.iter().map(AiJobChapter::view).collect();
+    let job = AiJob {
+        id: id.clone(),
+        source: epub,
+        provider: provider.clone(),
+        api_url: api_url.clone(),
+        model: model.clone(),
+        preset_name: preset_name.clone(),
+        instruction,
+        temperature,
+        max_tokens,
+        book,
+        chapters,
+    };
+    app.state::<AiJobs>().entries.lock().unwrap().insert(id.clone(), job);
     Ok(AiPreviewResult {
         id,
         summary,
         context: context_path,
-        model: model_used,
-        total: chapters.len(),
+        model,
+        provider,
+        api_url,
+        preset_name,
+        temperature,
+        max_tokens,
+        created_at,
+        total: view.len(),
         changed,
-        chapters,
+        failed,
+        unchanged,
+        skipped: skipped_n,
+        accepted,
+        pending,
+        rejected,
+        chapters: view,
     })
 }
+
+fn ai_job_chapter_mut<'a>(job: &'a mut AiJob, path: &str) -> Result<&'a mut AiJobChapter, String> {
+    job.chapters
+        .iter_mut()
+        .find(|c| c.path == path)
+        .ok_or_else(|| format!("任务中没有这一章: {path}"))
+}
+
+/// 接受/拒绝单条修改,并立刻按新状态重建这一章(全文预览与字数同步更新)。
+#[tauri::command]
+fn ai_toggle_edit(
+    app: AppHandle,
+    job_id: String,
+    chapter: String,
+    edit_id: String,
+    accept: bool,
+) -> Result<AiChapterView, String> {
+    let state = app.state::<AiJobs>();
+    let mut jobs = state.entries.lock().unwrap();
+    let job = jobs.get_mut(&job_id).ok_or("审核任务已失效,请重新生成")?;
+    let ch = ai_job_chapter_mut(job, &chapter)?;
+    let item = ch
+        .items
+        .iter_mut()
+        .find(|i| i.id == edit_id)
+        .ok_or("这条修改不存在(可能已被重新生成覆盖)")?;
+    if item.status == "skipped" {
+        return Err(format!(
+            "这条修改无法安全落地({}),不能接受",
+            item.note.clone().unwrap_or_else(|| "原因未知".into())
+        ));
+    }
+    item.status = if accept { "accepted".into() } else { "rejected".into() };
+    item.note = None;
+    rebuild_chapter(ch);
+    Ok(ch.view())
+}
+
+/// 只对**一章**重新发起 AI 请求:模型可能换了、也可能这次答得更稳。
+/// 其余章的审核决定原样保留 —— 重新请求一章不该让人把整本的勾选重做一遍。
+#[tauri::command]
+async fn ai_rerun_chapter(app: AppHandle, job_id: String, chapter: String) -> Result<AiChapterView, String> {
+    let snapshot = {
+        let state = app.state::<AiJobs>();
+        let jobs = state.entries.lock().unwrap();
+        let job = jobs.get(&job_id).ok_or("审核任务已失效,请重新生成")?;
+        let target = job
+            .chapters
+            .iter()
+            .find(|c| c.path == chapter)
+            .ok_or_else(|| format!("任务中没有这一章: {chapter}"))?;
+        if target.original.is_empty() || target.status == "skipped" {
+            return Err("这一章没有送校对(或已跳过),无法重新请求".into());
+        }
+        (job.api_url.clone(), job.model.clone(), job.instruction.clone(), job.temperature,
+         job.max_tokens, job.book.clone(), target.original.clone(), target.path.clone())
+    };
+    let (api_url, model, instruction, temperature, max_tokens, book, original, path) = snapshot;
+    let key = ai_key(&app)?;
+    let url = ai_chat_url(&api_url)?;
+    let mut fresh = tauri::async_runtime::spawn_blocking(move || {
+        let agent = ai_agent();
+        let doc = AiFile { path, content: original };
+        process_ai_chapter(
+            &agent, &url, &key, &model, temperature, max_tokens,
+            &book, &doc, &HashMap::new(), &instruction,
+        )
+    })
+    .await
+    .map_err(|e| format!("重新请求异常: {e}"))?;
+    let state = app.state::<AiJobs>();
+    let mut jobs = state.entries.lock().unwrap();
+    let job = jobs.get_mut(&job_id).ok_or("审核任务已失效,请重新生成")?;
+    let slot = job
+        .chapters
+        .iter_mut()
+        .find(|c| c.path == fresh.path)
+        .ok_or("重新请求返回了不认识的章节")?;
+    // 题目与原文保持原值:模型输出不会也不该改动它们
+    fresh.title = slot.title.clone();
+    fresh.original = slot.original.clone();
+    fresh.path = slot.path.clone();
+    *slot = fresh;
+    Ok(slot.view())
+}
+
+/// 整章接受/拒绝:只动还有选择余地的项(pending / accepted / rejected),跳过项永不变。
+#[tauri::command]
+fn ai_chapter_bulk(
+    app: AppHandle,
+    job_id: String,
+    chapter: String,
+    accept: bool,
+) -> Result<AiChapterView, String> {
+    let state = app.state::<AiJobs>();
+    let mut jobs = state.entries.lock().unwrap();
+    let job = jobs.get_mut(&job_id).ok_or("审核任务已失效,请重新生成")?;
+    let ch = ai_job_chapter_mut(job, &chapter)?;
+    for item in ch.items.iter_mut() {
+        if item.status == "skipped" {
+            continue;
+        }
+        item.status = if accept { "accepted".into() } else { "rejected".into() };
+        item.note = None;
+    }
+    rebuild_chapter(ch);
+    Ok(ch.view())
+}
+
 
 /// 给优化产物打上 AI 标记：`dc:contributor` 是标准元素，阅读器与 Calibre 都能看到。
 /// OPF 没声明 dc 命名空间时不插（否则会写出非法 XML）。
@@ -2858,19 +3269,15 @@ fn inject_ai_marker(opf: &str) -> String {
     out
 }
 
-/// 把预览写成**新的** EPUB：逐条复制原包，替换命中的 XHTML，其余原样拷贝。
+/// 把改写后的内容写进**新的** EPUB：逐条复制原包，替换命中的 XHTML，其余原样拷贝。
 /// mimetype 保持第一个条目且 Stored（EPUB 规范要求），条目顺序不变。
-fn write_ai_epub(source: &Path, output: &Path, files: &[AiFile]) -> Result<(), String> {
-    if source == output {
-        return Err("拒绝覆盖原 EPUB".into());
-    }
+fn write_ai_epub_to(source: &Path, temp: &Path, files: &[AiFile]) -> Result<(), String> {
     let input = std::fs::File::open(source).map_err(|e| format!("无法读取原 EPUB: {e}"))?;
     let mut zip = zip::ZipArchive::new(input).map_err(|e| e.to_string())?;
-    if let Some(parent) = output.parent() {
+    if let Some(parent) = temp.parent() {
         std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
-    let temp = output.with_extension("epub.tmp");
-    let out = std::fs::File::create(&temp).map_err(|e| e.to_string())?;
+    let out = std::fs::File::create(temp).map_err(|e| e.to_string())?;
     let mut writer = zip::ZipWriter::new(out);
     for i in 0..zip.len() {
         let mut entry = zip.by_index(i).map_err(|e| e.to_string())?;
@@ -2896,45 +3303,807 @@ fn write_ai_epub(source: &Path, output: &Path, files: &[AiFile]) -> Result<(), S
         }
     }
     writer.finish().map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[cfg(test)]
+fn write_ai_epub(source: &Path, output: &Path, files: &[AiFile]) -> Result<(), String> {
+    if source == output {
+        return Err("拒绝覆盖原 EPUB".into());
+    }
+    let temp = output.with_extension("epub.tmp");
+    write_ai_epub_to(source, &temp, files)?;
     std::fs::rename(&temp, output).map_err(|e| format!("无法保存优化版: {e}"))?;
     Ok(())
 }
 
+// ---------- 输出验证 ----------
+
+#[derive(Clone, serde::Serialize, serde::Deserialize, Default, Debug)]
+struct AiVerifyIssue {
+    /// error / warning
+    level: String,
+    code: String,
+    path: String,
+    message: String,
+}
+
+#[derive(Clone, serde::Serialize, serde::Deserialize, Default)]
+struct AiVerifyReport {
+    errors: usize,
+    warnings: usize,
+    checked: usize,
+    issues: Vec<AiVerifyIssue>,
+}
+
+impl AiVerifyReport {
+    fn push(&mut self, level: &str, code: &str, path: &str, message: impl Into<String>) {
+        if level == "error" {
+            self.errors += 1;
+        } else {
+            self.warnings += 1;
+        }
+        self.issues.push(AiVerifyIssue {
+            level: level.into(),
+            code: code.into(),
+            path: path.into(),
+            message: message.into(),
+        });
+    }
+}
+
+/// 校验 OPF 里所有 manifest 资源都存在、spine 指向可解析的 XHTML、
+/// XHTML 里的图片引用都能在包里找到。
+///
+/// 只做**可判定的结构事实**:缺文件、坏 XML、悬空引用。内容是否"改得好"
+/// 不在这里判断 —— 那需要人看,假装能自动判断才是危险。
+fn verify_ai_epub(path: &Path) -> Result<AiVerifyReport, String> {
+    use std::collections::HashSet;
+
+    let mut report = AiVerifyReport::default();
+    let file = std::fs::File::open(path).map_err(|e| format!("无法打开输出 EPUB: {e}"))?;
+    let mut zip = zip::ZipArchive::new(file).map_err(|e| format!("输出不是有效 ZIP: {e}"))?;
+    let mut names: HashSet<String> = HashSet::new();
+    for i in 0..zip.len() {
+        if let Ok(e) = zip.by_index(i) {
+            names.insert(e.name().to_string());
+        }
+    }
+    report.checked = names.len();
+
+    // 1. mimetype:必须是第一个条目、Stored、内容精确
+    match zip.by_index(0) {
+        Ok(mut e) => {
+            let name = e.name().to_string();
+            let stored = e.compression() == zip::CompressionMethod::Stored;
+            let mut content = String::new();
+            let _ = e.read_to_string(&mut content);
+            if name != "mimetype" {
+                report.push("error", "mimetype", "mimetype", "mimetype 不是第一个条目(EPUB 规范要求)");
+            } else if !stored {
+                report.push("error", "mimetype", "mimetype", "mimetype 必须不压缩(Stored)");
+            } else if content.trim() != "application/epub+zip" {
+                report.push("error", "mimetype", "mimetype",
+                            format!("mimetype 内容不是 application/epub+zip: {:?}", content.trim()));
+            }
+        }
+        Err(_) => report.push("error", "mimetype", "mimetype", "EPUB 为空"),
+    }
+
+    // 2. container.xml → OPF
+    let mut container = String::new();
+    if !names.contains("META-INF/container.xml") {
+        report.push("error", "missing_container", "META-INF/container.xml", "缺少 container.xml");
+        return Ok(report);
+    }
+    if let Ok(mut e) = zip.by_name("META-INF/container.xml") {
+        let _ = e.read_to_string(&mut container);
+    }
+    let opf_path = {
+        let doc = roxmltree::Document::parse(&container);
+        match doc {
+            Ok(d) => d
+                .descendants()
+                .find(|n| n.tag_name().name() == "rootfile")
+                .and_then(|n| n.attribute("full-path"))
+                .map(str::to_owned),
+            Err(e) => {
+                report.push("error", "bad_container", "META-INF/container.xml",
+                            format!("container.xml 不是良构 XML: {e}"));
+                None
+            }
+        }
+    };
+    let Some(opf_path) = opf_path else {
+        report.push("error", "missing_opf", "META-INF/container.xml", "container.xml 没有 rootfile/@full-path");
+        return Ok(report);
+    };
+    let mut opf = String::new();
+    match zip.by_name(&opf_path) {
+        Ok(mut e) => {
+            if e.read_to_string(&mut opf).is_err() {
+                report.push("error", "bad_opf", &opf_path, "OPF 不是 UTF-8 文本");
+                return Ok(report);
+            }
+        }
+        Err(_) => {
+            report.push("error", "missing_opf", &opf_path, "package 文件不存在");
+            return Ok(report);
+        }
+    }
+    let opf_dir = Path::new(&opf_path).parent().map(Path::to_path_buf).unwrap_or_default();
+    // manifest href 与图片引用一样是「相对 OPF 的包内路径」:统一走 resolve_sibling,
+    // 才能正确处理 `../Images/x.jpg` 与 %20,而不是把合法引用误报成缺文件。
+    let resolve = |href: &str| -> String { resolve_sibling(&opf_dir, href) };
+    let opf_stripped = strip_doctype(&opf);
+    let doc = match roxmltree::Document::parse(opf_stripped.as_ref()) {
+        Ok(d) => d,
+        Err(e) => {
+            report.push("error", "bad_opf", &opf_path, format!("OPF 不是良构 XML: {e}"));
+            return Ok(report);
+        }
+    };
+    let mut manifest: HashSet<String> = HashSet::new();
+    let mut xhtml_hrefs: Vec<String> = Vec::new();
+    for item in doc.descendants().filter(|n| n.tag_name().name() == "item") {
+        let id = item.attribute("id").unwrap_or_default().to_string();
+        let href = item.attribute("href").unwrap_or_default();
+        let media = item.attribute("media-type").unwrap_or_default();
+        if href.is_empty() {
+            report.push("error", "manifest_no_href", &opf_path, format!("manifest 项 {id} 没有 href"));
+            continue;
+        }
+        if href.starts_with("http://") || href.starts_with("https://") {
+            // 远程资源不在包里,不算缺文件(EPUB 允许,但阅读器需联网)
+            manifest.insert(id);
+            continue;
+        }
+        let target = resolve(href);
+        manifest.insert(id);
+        if !names.contains(&target) {
+            report.push("error", "missing_resource", &target,
+                        format!("manifest 引用的文件不在包里({href})"));
+        }
+        if media.contains("xhtml") || media.contains("html") {
+            xhtml_hrefs.push(target);
+        }
+    }
+    for idref in doc.descendants().filter(|n| n.tag_name().name() == "itemref")
+        .filter_map(|n| n.attribute("idref"))
+    {
+        if !manifest.contains(idref) {
+            report.push("error", "dangling_spine", &opf_path,
+                        format!("spine 指向不存在的 manifest 项: {idref}"));
+        }
+    }
+
+    // 3. 每个 XHTML:良构 + 图片引用存在
+    let mut checked_any = false;
+    for href in &xhtml_hrefs {
+        let mut text = String::new();
+        let Ok(mut e) = zip.by_name(href) else {
+            report.push("error", "missing_xhtml", href, "spine/manifest 里的 XHTML 不存在");
+            continue;
+        };
+        if e.read_to_string(&mut text).is_err() {
+            report.push("error", "bad_xhtml", href, "XHTML 不是 UTF-8 文本");
+            continue;
+        }
+        checked_any = true;
+        if !is_well_formed(&text) {
+            report.push("error", "bad_xhtml", href, "XHTML 不是良构 XML(阅读器会整章拒渲染)");
+            continue;
+        }
+        let dir = Path::new(href).parent().map(Path::to_path_buf).unwrap_or_default();
+        for src in xhtml_asset_refs(&text) {
+            let target = resolve_sibling(&dir, &src);
+            if !target.is_empty() && !names.contains(&target) {
+                report.push("error", "missing_image", href,
+                            format!("引用的资源不在包里: {src}"));
+            }
+        }
+    }
+    if !checked_any && !xhtml_hrefs.is_empty() {
+        report.push("warning", "empty_spine", &opf_path, "没有可检查的 XHTML");
+    }
+    if !names.iter().any(|n| n.ends_with("nav.xhtml") || n.ends_with("toc.xhtml")) {
+        report.push("warning", "no_nav", &opf_path, "包里没有 nav.xhtml / toc.xhtml");
+    }
+    Ok(report)
+}
+
+/// 取 XHTML 里 `<img src>` / `<image xlink:href>` 的引用(只做文本扫描,
+/// roxmltree 已保证文档良构;跳过 data: 与 http(s): 这类外部/内嵌资源)。
+fn xhtml_asset_refs(xhtml: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for (needle, quote) in [(" src=\"", '"'), (" xlink:href=\"", '"'), (" href=\"", '"')] {
+        let mut rest = xhtml;
+        while let Some(pos) = rest.find(needle) {
+            rest = &rest[pos + needle.len()..];
+            if let Some(end) = rest.find(quote) {
+                let val = &rest[..end];
+                if !val.starts_with("data:") && !val.starts_with("http") && !val.starts_with('#')
+                    && !val.ends_with(".xhtml") && !val.ends_with(".html") && !val.ends_with(".css")
+                {
+                    out.push(val.to_string());
+                }
+                rest = &rest[end + 1..];
+            } else {
+                break;
+            }
+        }
+    }
+    out
+}
+
+/// 解码 href 里的 %XX(EPUB 允许对非 ASCII 文件名和空格做百分号编码)。
+fn percent_decode(s: &str) -> String {
+    fn hex(b: u8) -> Option<u8> {
+        match b {
+            b'0'..=b'9' => Some(b - b'0'),
+            b'a'..=b'f' => Some(b - b'a' + 10),
+            b'A'..=b'F' => Some(b - b'A' + 10),
+            _ => None,
+        }
+    }
+    let bytes = s.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let (Some(h), Some(l)) = (hex(bytes[i + 1]), hex(bytes[i + 2])) {
+                out.push(h * 16 + l);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn resolve_sibling(dir: &Path, href: &str) -> String {
+    let clean = percent_decode(href.split('#').next().unwrap_or(""));
+    // 只处理包内相对路径;../ 用组件消解,不引入额外依赖
+    let mut parts: Vec<String> = dir
+        .components()
+        .map(|c| c.as_os_str().to_string_lossy().into_owned())
+        .collect();
+    for seg in clean.split('/') {
+        match seg {
+            "" | "." => {}
+            ".." => {
+                parts.pop();
+            }
+            s => parts.push(s.to_string()),
+        }
+    }
+    parts.join("/")
+}
+
+
+// ---------- 修改历史 ----------
+
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+struct AiHistoryEdit {
+    find: String,
+    replace: String,
+    #[serde(default)]
+    reason: Option<String>,
+    #[serde(default)]
+    confidence: Option<f64>,
+}
+
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+struct AiHistoryChapter {
+    path: String,
+    title: String,
+    status: String,
+    #[serde(default)]
+    accepted: Vec<AiHistoryEdit>,
+    #[serde(default)]
+    rejected: Vec<AiHistoryEdit>,
+    #[serde(default)]
+    skipped: usize,
+}
+
+/// 一次"确认并另存"的完整记录:请求配置、审核决定、输出路径与验证结果都在这里。
+/// 有了它,"上次那版是怎么改的、谁拒掉了什么"不必靠回忆。
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+struct AiHistoryEntry {
+    id: String,
+    at: u64,
+    epub: String,
+    #[serde(default)]
+    output: Option<String>,
+    model: String,
+    #[serde(default)]
+    provider: String,
+    #[serde(default)]
+    api_url: String,
+    #[serde(default)]
+    preset: String,
+    /// 这次实际使用的提示词附加要求:复现时不用猜当时选的是什么任务。
+    #[serde(default)]
+    instruction: String,
+    #[serde(default)]
+    temperature: f64,
+    #[serde(default)]
+    max_tokens: u32,
+    #[serde(default)]
+    accepted: usize,
+    #[serde(default)]
+    pending: usize,
+    #[serde(default)]
+    rejected: usize,
+    #[serde(default)]
+    skipped: usize,
+    #[serde(default)]
+    verification: Option<AiVerifyReport>,
+    #[serde(default)]
+    decisions: Vec<AiHistoryChapter>,
+}
+
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+struct AiHistoryFile {
+    #[serde(default)]
+    version: u32,
+    #[serde(default)]
+    entries: Vec<AiHistoryEntry>,
+}
+
+/// 路径 hash 只用来给历史和页图缓存起文件名,但**必须跨版本稳定** ——
+/// 用 `DefaultHasher` 会把「升级后历史还在不在」交给标准库的实现细节。
+/// FNV-1a 64 是写死的行为,UTF-8 字节、路径小写后计算。
+fn ai_path_hash(text: &str) -> u64 {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in text.to_lowercase().as_bytes() {
+        h ^= u64::from(*b);
+        h = h.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    h
+}
+
+fn ai_history_path(epub: &str) -> PathBuf {
+    app_data_dir()
+        .join("ai-history")
+        .join(format!("{:016x}.json", ai_path_hash(epub)))
+}
+
+fn load_ai_history(epub: &str) -> AiHistoryFile {
+    let p = ai_history_path(epub);
+    std::fs::read_to_string(&p)
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or_default()
+}
+
+fn save_ai_history(epub: &str, mut file: AiHistoryFile) -> Result<(), String> {
+    let p = ai_history_path(epub);
+    if let Some(parent) = p.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| format!("无法创建历史目录: {e}"))?;
+    }
+    // 只保留最近 50 次,避免一次大书把历史文件撑到几十 MB(每章决定都带原文片段)。
+    file.entries.sort_by(|a, b| b.at.cmp(&a.at));
+    file.entries.truncate(50);
+    file.version = 1;
+    let text = serde_json::to_string_pretty(&file).map_err(|e| e.to_string())?;
+    let temp = p.with_extension("json.tmp");
+    std::fs::write(&temp, text).map_err(|e| format!("写入历史失败: {e}"))?;
+    std::fs::rename(&temp, &p).map_err(|e| format!("保存历史失败: {e}"))
+}
+
+fn push_ai_history(epub: &str, entry: AiHistoryEntry) {
+    let mut file = load_ai_history(epub);
+    file.entries.push(entry);
+    if let Err(e) = save_ai_history(epub, file) {
+        // 历史写不进去不该吞掉已成功的产物,但必须留下可查的痕迹
+        eprintln!("[pdf2epub] 警告:AI 修改历史保存失败: {e}");
+    }
+}
+
 #[tauri::command]
-fn ai_apply_preview(app: AppHandle, preview_id: String) -> Result<String, String> {
-    // 先克隆再写盘：写盘失败时预览仍在内存里，用户不必重新跑一次模型。
-    let preview = app
-        .state::<AiPreviews>()
+fn ai_history(epub: String) -> Vec<AiHistoryEntry> {
+    let mut file = load_ai_history(&epub);
+    file.entries.sort_by(|a, b| b.at.cmp(&a.at));
+    file.entries
+}
+
+/// 恢复某个历史版本:把那次的输出**复制成新文件**,不覆盖任何现有文件。
+/// 原文件可能已被用户改名/移动,找不到就如实报错而不是造一个空壳。
+#[tauri::command]
+fn ai_restore_version(app: AppHandle, epub: String, entry_id: String) -> Result<String, String> {
+    let file = load_ai_history(&epub);
+    let entry = file
+        .entries
+        .iter()
+        .find(|e| e.id == entry_id)
+        .ok_or("历史记录不存在")?;
+    let output = entry.output.as_deref().ok_or("这次记录没有保存过输出文件")?;
+    let source = PathBuf::from(output);
+    if !source.is_file() {
+        return Err(format!("历史版本文件已不在原位置: {output}"));
+    }
+    let epub_path = PathBuf::from(&epub);
+    let parent = epub_path.parent().ok_or("EPUB 路径无效")?;
+    let stem = epub_path.file_stem().and_then(|s| s.to_str()).unwrap_or("book");
+    let base = stem.trim_end_matches("-AI优化");
+    let mut dest = parent.join(format!("{base}-恢复.epub"));
+    for n in 2..1000 {
+        if !dest.exists() {
+            break;
+        }
+        dest = parent.join(format!("{base}-恢复-{n}.epub"));
+    }
+    std::fs::copy(&source, &dest).map_err(|e| format!("复制历史版本失败: {e}"))?;
+    upsert_library(&dest.to_string_lossy(), None, true);
+    let _ = app;
+    Ok(dest.to_string_lossy().into_owned())
+}
+
+// ---------- 优化预设 ----------
+
+fn ai_presets_path() -> PathBuf {
+    app_data_dir().join("ai-presets.json")
+}
+
+fn builtin_presets() -> Vec<AiPreset> {
+    [
+        ("proofread", "文字校对",
+         "只修正这一章的 OCR 错误、错别字、多余空格与错误断行、明显的标题层级错误。不改动术语与专名。"),
+        ("layout", "排版优化",
+         "只调整标题层级、段落切分、列表与空白处理,使结构更符合原书版式;不改动任何文字内容。"),
+        ("academic", "学术文献",
+         "保留术语、引文、公式与参考文献结构;不改动注释编号、人名、年份与文献条目;只在明显 OCR 错误处修正文字。"),
+        ("classics", "古籍",
+         "谨慎处理异体字、原有标点与版式特征;不统一异体字为正体,不增删原有标点,只修正明确的识别错误。"),
+        ("textbook", "教材",
+         "保留章节层级、例题、习题、图表与公式的结构;只修正文字识别错误,不重排例题与习题编号。"),
+    ]
+    .into_iter()
+    .map(|(id, name, instruction)| AiPreset {
+        id: format!("builtin:{id}"),
+        name: name.into(),
+        instruction: instruction.into(),
+        builtin: true,
+    })
+    .collect()
+}
+
+fn load_custom_presets() -> Vec<AiPreset> {
+    std::fs::read_to_string(ai_presets_path())
+        .ok()
+        .and_then(|t| serde_json::from_str::<Vec<AiPreset>>(&t).ok())
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|p| !p.builtin && !p.id.starts_with("builtin:"))
+        .collect()
+}
+
+fn save_custom_presets(list: &[AiPreset]) -> Result<(), String> {
+    let p = ai_presets_path();
+    if let Some(parent) = p.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| format!("无法创建预设目录: {e}"))?;
+    }
+    let text = serde_json::to_string_pretty(list).map_err(|e| e.to_string())?;
+    std::fs::write(&p, text).map_err(|e| format!("保存预设失败: {e}"))
+}
+
+#[tauri::command]
+fn ai_presets() -> Vec<AiPreset> {
+    let mut all = builtin_presets();
+    all.extend(load_custom_presets());
+    all
+}
+
+#[tauri::command]
+fn ai_save_preset(name: String, instruction: String, id: Option<String>) -> Result<Vec<AiPreset>, String> {
+    let name = name.trim().to_string();
+    let instruction = instruction.trim().to_string();
+    if name.is_empty() {
+        return Err("预设名称不能为空".into());
+    }
+    if instruction.is_empty() {
+        return Err("预设内容不能为空".into());
+    }
+    let mut list = load_custom_presets();
+    match id.filter(|s| !s.is_empty()).and_then(|s| list.iter().position(|p| p.id == s)) {
+        Some(idx) => {
+            list[idx].name = name;
+            list[idx].instruction = instruction;
+        }
+        None => list.push(AiPreset {
+            id: format!("user-{}-{}", now_secs(), list.len() + 1),
+            name,
+            instruction,
+            builtin: false,
+        }),
+    }
+    save_custom_presets(&list)?;
+    let mut all = builtin_presets();
+    all.extend(list);
+    Ok(all)
+}
+
+#[tauri::command]
+fn ai_delete_preset(id: String) -> Result<Vec<AiPreset>, String> {
+    if id.starts_with("builtin:") {
+        return Err("内置预设不能删除".into());
+    }
+    let mut list = load_custom_presets();
+    list.retain(|p| p.id != id);
+    save_custom_presets(&list)?;
+    let mut all = builtin_presets();
+    all.extend(list);
+    Ok(all)
+}
+
+// ---------- 页面复核(引擎只读) ----------
+
+/// 与 convert_file / preflight 相同:发布形态把 cwd 固定在安装根,
+/// 保证 CLI 能找到 config/,而不是依赖进程当前目录。
+fn cli_workdir(cli: &str) -> Option<PathBuf> {
+    let cli_dir = PathBuf::from(cli).parent().map(Path::to_path_buf);
+    let exe_dir = std::env::current_exe().ok().and_then(|e| e.parent().map(Path::to_path_buf));
+    match (&cli_dir, &exe_dir) {
+        (Some(c), Some(e)) if c == e => Some(e.clone()),
+        (Some(c), Some(e)) if c.parent() == Some(e.as_path()) => Some(e.clone()),
+        _ => None,
+    }
+}
+
+/// 去掉工作台另存/恢复加的后缀,回到原书的工作目录名。
+/// `书名-AI优化.epub`、`书名-AI优化-2.epub`、`书名-恢复.epub` 都指回 `work/书名`。
+fn work_book_stem(stem: &str) -> &str {
+    for mark in ["-AI优化", "-恢复"] {
+        if let Some(pos) = stem.find(mark) {
+            let tail = &stem[pos + mark.len()..];
+            if tail.is_empty()
+                || tail.strip_prefix('-').is_some_and(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()))
+            {
+                return &stem[..pos];
+            }
+        }
+    }
+    stem
+}
+
+/// 按 `work/<书名>/book.md` 的布局找工作目录(与引擎 review.find_work_dir 同一规则)。
+fn ai_work_dir(epub_path: &Path) -> Option<PathBuf> {
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    if let Some(mut dir) = epub_path.parent().map(Path::to_path_buf) {
+        for _ in 0..3 {
+            candidates.push(dir.join("book.md"));
+            match dir.parent() {
+                Some(p) => dir = p.to_path_buf(),
+                None => break,
+            }
+        }
+    }
+    let stem = epub_path.file_stem().and_then(|s| s.to_str()).unwrap_or("book");
+    let work_name = sanitize_work_name(work_book_stem(stem));
+    // 数据根优先:安装版的工作目录在 %LOCALAPPDATA%\pdf2epub\work,不在 exe 旁。
+    for root in report_roots() {
+        candidates.push(root.join(&work_name).join("book.md"));
+    }
+    candidates
+        .into_iter()
+        .find(|c| c.is_file())
+        .and_then(|c| c.parent().map(Path::to_path_buf))
+}
+
+/// 按页输出解析文本、IR 块与疑似问题。引擎只读 IR/PDF,不改任何产物;
+/// 找不到 IR 时返回 `available=false` 与原因,界面如实显示而不是空表冒充"没问题"。
+#[tauri::command]
+async fn ai_page_review(app: AppHandle, epub: String) -> Result<serde_json::Value, String> {
+    let cli = app.state::<CliConfig>().cli_path.lock().unwrap().clone();
+    let mut cmd = Command::new(&cli);
+    #[cfg(windows)]
+    cmd.creation_flags(0x08000000);
+    if let Some(dir) = cli_workdir(&cli) {
+        cmd.current_dir(dir);
+    }
+    cmd.arg("--work").arg(writable_dir("work"));
+    cmd.arg("--review-pages").arg(&epub);
+    let cli_for_msg = cli.clone();
+    let output = tauri::async_runtime::spawn_blocking(move || cmd.output())
+        .await
+        .map_err(|e| format!("页面复核任务异常: {e}"))?
+        .map_err(|e| format!("无法启动 CLI({cli_for_msg}): {e}"))?;
+    let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    if let Ok(value) = serde_json::from_str::<serde_json::Value>(&stdout) {
+        return Ok(value);
+    }
+    let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+    Err(if stderr.is_empty() {
+        format!("页面复核失败(exit={})", output.status)
+    } else {
+        stderr
+    })
+}
+
+/// 取某一页的图像(data URL)。页图按「EPUB 路径 + 页码」缓存在数据目录,
+/// 第一次点开才渲染 —— 500 页的书不会因为打开面板就渲染 500 张图。
+#[tauri::command]
+async fn ai_page_image(app: AppHandle, epub: String, page: u32) -> Result<String, String> {
+    if page == 0 {
+        return Err("页码从 1 开始".into());
+    }
+    let epub_path = PathBuf::from(&epub);
+    let work = ai_work_dir(&epub_path).ok_or("没有找到这本书的 work 目录(IR),无法定位原始 PDF")?;
+    let meta_path = work.join("ir").join("meta.json");
+    let meta: serde_json::Value = std::fs::read_to_string(&meta_path)
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .ok_or("IR meta.json 读取失败,无法定位原始 PDF")?;
+    let pdf = meta.get("source").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    if pdf.is_empty() {
+        return Err("IR 里没有记录原始 PDF 路径".into());
+    }
+    if !Path::new(&pdf).is_file() {
+        return Err(format!("原始 PDF 已不在原位置: {pdf}"));
+    }
+    // 缓存键带上 PDF 的大小与修改时间:同一本书重新转换/换源后,旧页图不能冒充新页图。
+    let stamp = std::fs::metadata(&pdf)
+        .ok()
+        .map(|m| {
+            let modified = m.modified().ok()
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|d| d.as_secs())
+                .unwrap_or(0);
+            format!("{}:{}", m.len(), modified)
+        })
+        .unwrap_or_default();
+    let cache_dir = app_data_dir()
+        .join("page-cache")
+        .join(format!("{:016x}", ai_path_hash(&format!("{epub}|{pdf}|{stamp}"))));
+    let image = cache_dir.join(format!("p{page}.jpg"));
+    if !image.is_file() {
+        let cli = app.state::<CliConfig>().cli_path.lock().unwrap().clone();
+        let mut cmd = Command::new(&cli);
+        #[cfg(windows)]
+        cmd.creation_flags(0x08000000);
+        if let Some(dir) = cli_workdir(&cli) {
+            cmd.current_dir(dir);
+        }
+        cmd.arg("--review-page")
+            .arg(page.to_string())
+            .arg("--review-image-out")
+            .arg(&image)
+            .arg(&pdf);
+        let cli_for_msg = cli.clone();
+        let output = tauri::async_runtime::spawn_blocking(move || cmd.output())
+            .await
+            .map_err(|e| format!("页图渲染任务异常: {e}"))?
+            .map_err(|e| format!("无法启动 CLI({cli_for_msg}): {e}"))?;
+        if !output.status.success() || !image.is_file() {
+            let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+            return Err(if stderr.is_empty() {
+                format!("页图渲染失败(exit={})", output.status)
+            } else {
+                stderr
+            });
+        }
+    }
+    let bytes = std::fs::read(&image).map_err(|e| format!("读取页图失败: {e}"))?;
+    let b64 = base64::engine::general_purpose::STANDARD.encode(&bytes);
+    Ok(format!("data:image/jpeg;base64,{b64}"))
+}
+
+#[tauri::command]
+fn ai_apply_preview(app: AppHandle, job_id: String) -> Result<String, String> {
+    // 先克隆再写盘:写盘或验证失败时任务仍在内存里,用户不必重新跑一次模型。
+    let job = app
+        .state::<AiJobs>()
         .entries
         .lock()
         .unwrap()
-        .get(&preview_id)
+        .get(&job_id)
         .cloned()
-        .ok_or("优化预览已失效，请重新生成")?;
-    if preview.files.is_empty() {
-        return Err("这次预览没有任何改动，无需另存".into());
+        .ok_or("审核任务已失效,请重新生成")?;
+
+    let mut files: Vec<AiFile> = Vec::new();
+    let mut decisions: Vec<AiHistoryChapter> = Vec::new();
+    let (mut accepted, mut pending, mut rejected, mut skipped) = (0usize, 0usize, 0usize, 0usize);
+    for original in &job.chapters {
+        let mut ch = original.clone();
+        rebuild_chapter(&mut ch);
+        if ch.status == "changed" && !ch.rendered.is_empty() {
+            files.push(AiFile { path: ch.path.clone(), content: ch.rendered.clone() });
+        }
+        let collect = |status: &str| -> Vec<AiHistoryEdit> {
+            ch.items
+                .iter()
+                .filter(|i| i.status == status)
+                .map(|i| AiHistoryEdit {
+                    find: i.find.chars().take(2000).collect(),
+                    replace: i.replace.chars().take(2000).collect(),
+                    reason: i.reason.clone(),
+                    confidence: i.confidence,
+                })
+                .collect()
+        };
+        accepted += ch.items.iter().filter(|i| i.status == "accepted").count();
+        pending += ch.items.iter().filter(|i| i.status == "pending").count();
+        rejected += ch.items.iter().filter(|i| i.status == "rejected").count();
+        skipped += ch.items.iter().filter(|i| i.status == "skipped").count();
+        decisions.push(AiHistoryChapter {
+            path: ch.path.clone(),
+            title: ch.title.clone(),
+            status: ch.status.clone(),
+            accepted: collect("accepted"),
+            rejected: collect("rejected"),
+            skipped: ch.items.iter().filter(|i| i.status == "skipped").count(),
+        });
     }
-    let source = PathBuf::from(&preview.source);
+    if files.is_empty() {
+        return Err("本次没有任何已接受的修改,无需另存".into());
+    }
+    let source = PathBuf::from(&job.source);
     let parent = source.parent().ok_or("EPUB 路径无效")?;
     let stem = source.file_stem().and_then(|s| s.to_str()).unwrap_or("book");
-    let suffix = if stem.contains("-AI优化") { "-AI优化" } else { "-AI优化" };
     let base = stem.trim_end_matches("-AI优化").to_string();
-    let mut output = parent.join(format!("{base}{suffix}.epub"));
+    let mut output = parent.join(format!("{base}-AI优化.epub"));
     for n in 2..1000 {
         if !output.exists() {
             break;
         }
-        output = parent.join(format!("{base}{suffix}-{n}.epub"));
+        output = parent.join(format!("{base}-AI优化-{n}.epub"));
     }
-    write_ai_epub(&source, &output, &preview.files)?;
-    app.state::<AiPreviews>()
-        .entries
-        .lock()
-        .unwrap()
-        .remove(&preview_id);
+    let temp = output.with_extension("epub.tmp");
+    let _ = std::fs::remove_file(&temp);
+    write_ai_epub_to(&source, &temp, &files)?;
+    let verify = match verify_ai_epub(&temp) {
+        Ok(v) => v,
+        Err(e) => {
+            let _ = std::fs::remove_file(&temp);
+            return Err(format!("输出验证无法进行({e}),未写入任何文件"));
+        }
+    };
+    if verify.errors > 0 {
+        let _ = std::fs::remove_file(&temp);
+        let detail = verify
+            .issues
+            .iter()
+            .filter(|i| i.level == "error")
+            .take(5)
+            .map(|i| format!("{}: {}", i.path, i.message))
+            .collect::<Vec<_>>()
+            .join("；");
+        return Err(format!(
+            "输出验证未通过({} 个错误),已删除临时产物、未覆盖任何文件:{detail}",
+            verify.errors
+        ));
+    }
+    std::fs::rename(&temp, &output).map_err(|e| format!("无法保存优化版: {e}"))?;
+
+    let entry = AiHistoryEntry {
+        id: format!("{}-{}", now_secs(), ai_path_hash(&job.id) % 10000),
+        at: now_secs(),
+        epub: job.source.clone(),
+        output: Some(output.to_string_lossy().into_owned()),
+        model: job.model.clone(),
+        provider: job.provider.clone(),
+        api_url: job.api_url.clone(),
+        preset: job.preset_name.clone(),
+        instruction: job.instruction.clone(),
+        temperature: job.temperature,
+        max_tokens: job.max_tokens,
+        accepted,
+        pending,
+        rejected,
+        skipped,
+        verification: Some(verify),
+        decisions,
+    };
+    push_ai_history(&job.source, entry);
+
+    app.state::<AiJobs>().entries.lock().unwrap().remove(&job_id);
     upsert_library(&output.to_string_lossy(), None, true);
     Ok(output.to_string_lossy().into_owned())
 }
+
 
 // ---------- 环境检查(设置页) ----------
 
@@ -3404,7 +4573,7 @@ pub fn run() {
         .manage(CliConfig::default())
         .manage(RunningTasks::default())
         .manage(PreflightCache::default())
-        .manage(AiPreviews::default())
+        .manage(AiJobs::default())
         .invoke_handler(tauri::generate_handler![
             convert_file,
             preflight,
@@ -3415,7 +4584,17 @@ pub fn run() {
             save_apikey,
             ai_test_connection,
             ai_optimize,
+            ai_toggle_edit,
+            ai_chapter_bulk,
+            ai_rerun_chapter,
             ai_apply_preview,
+            ai_presets,
+            ai_save_preset,
+            ai_delete_preset,
+            ai_history,
+            ai_restore_version,
+            ai_page_review,
+            ai_page_image,
             library_sync,
             epub_cover,
             conversion_report,
@@ -4344,5 +5523,237 @@ mod tests {
         // 写回原路径必须被拒绝
         assert!(write_ai_epub(&source, &source, &files).is_err());
         std::fs::remove_dir_all(&base).ok();
+    }
+
+    // ---------- AI 修改项审核 / 验证 ----------
+
+    fn chapter_with(original: &str, items: Vec<AiEditItem>) -> AiJobChapter {
+        AiJobChapter {
+            path: "text/ch1.xhtml".into(),
+            title: "第一章".into(),
+            original: original.into(),
+            status: "changed".into(),
+            base_note: None,
+            note: None,
+            items,
+            before_text: xhtml_text(original),
+            after_text: String::new(),
+            rendered: String::new(),
+        }
+    }
+
+    fn item(id: &str, find: &str, replace: &str, status: &str) -> AiEditItem {
+        AiEditItem {
+            id: id.into(),
+            find: find.into(),
+            replace: replace.into(),
+            reason: Some("测试".into()),
+            confidence: Some(0.9),
+            status: status.into(),
+            note: None,
+            before: String::new(),
+            after: String::new(),
+        }
+    }
+
+    #[test]
+    fn rebuild_applies_only_accepted_items() {
+        let mut ch = chapter_with(
+            "<html><body><p>甲 乙</p><p>丙丁</p></body></html>",
+            vec![
+                item("e0", "甲 乙", "甲乙", "accepted"),
+                item("e1", "丙丁", "丙丁戊", "pending"),
+                item("e2", "丁", "丁某", "rejected"),
+            ],
+        );
+        rebuild_chapter(&mut ch);
+        assert!(ch.rendered.contains("甲乙"));
+        assert!(!ch.rendered.contains("丙丁戊"), "待确认项不得写入");
+        assert!(!ch.rendered.contains("丁某"), "被拒绝项不得写入");
+        assert_eq!(ch.status, "changed");
+        assert_eq!(ch.items[0].status, "accepted");
+    }
+
+    #[test]
+    fn rebuild_skips_ambiguous_or_breaking_items_and_keeps_the_rest() {
+        let mut ch = chapter_with(
+            "<html><body><p>x</p><p>下一段。</p></body></html>",
+            vec![
+                item("e0", "x", "y", "accepted"),                 // 唯一命中,能落地
+                item("e1", "下一段。</p>", "下一段", "accepted"),   // 少一个 </p> → 必须丢弃
+            ],
+        );
+        rebuild_chapter(&mut ch);
+        assert_eq!(ch.items[0].status, "accepted");
+        assert_eq!(ch.items[1].status, "skipped");
+        assert!(ch.rendered.contains("y"));
+        assert!(ch.rendered.contains("下一段。</p>"));
+        assert!(is_well_formed(&ch.rendered));
+    }
+
+    #[test]
+    fn rebuild_rolls_back_whole_chapter_when_text_is_gutted() {
+        let body = "很长的正文。".repeat(60);
+        let original = format!("<html><body><p>{body}</p></body></html>");
+        // 模型把整段替换成一句 —— 体积守卫必须整章拒绝,而不是静默丢内容
+        let mut ch = chapter_with(&original, vec![item("e0", &body, "短。", "accepted")]);
+        rebuild_chapter(&mut ch);
+        assert_eq!(ch.status, "failed");
+        assert_eq!(ch.items[0].status, "skipped");
+        assert_eq!(ch.rendered, original, "整章回退,不得留下半截内容");
+        assert_eq!(ch.after_text, ch.before_text);
+    }
+
+    /// 每个测试独立目录:并行跑时共用一个路径会被另一个测试的清理删掉。
+    fn temp_base(tag: &str) -> PathBuf {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static N: AtomicU64 = AtomicU64::new(0);
+        let n = N.fetch_add(1, Ordering::Relaxed);
+        let t = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        std::env::temp_dir().join(format!("pdf2epub-{tag}-{}-{t}-{n}", std::process::id()))
+    }
+
+    fn write_test_epub(path: &Path, with_missing: bool, with_bad_image: bool) {
+        let f = std::fs::File::create(path).unwrap();
+        let mut w = zip::ZipWriter::new(f);
+        let stored = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Stored);
+        w.start_file("mimetype", stored).unwrap();
+        w.write_all(b"application/epub+zip").unwrap();
+        w.start_file("META-INF/container.xml", zip::write::SimpleFileOptions::default()).unwrap();
+        w.write_all(br#"<?xml version="1.0"?><container xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>"#).unwrap();
+        w.start_file("OEBPS/content.opf", zip::write::SimpleFileOptions::default()).unwrap();
+        let opf = r#"<?xml version="1.0" encoding="UTF-8"?><package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="id"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="id">x</dc:identifier><dc:title>T</dc:title><dc:language>zh</dc:language></metadata><manifest><item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/><item id="ch1" href="ch1.xhtml" media-type="application/xhtml+xml"/><item id="ghost" href="ghost.css" media-type="text/css"/></manifest><spine><itemref idref="ch1"/></spine></package>"#;
+        let opf = if with_missing { opf.replace(r#"<item id="ghost" href="ghost.css" media-type="text/css"/>"#, r#"<item id="ghost" href="ghost.css" media-type="text/css"/>"#) } else { opf.replace(r#"<item id="ghost" href="ghost.css" media-type="text/css"/>"#, "") };
+        w.write_all(opf.as_bytes()).unwrap();
+        w.start_file("OEBPS/nav.xhtml", zip::write::SimpleFileOptions::default()).unwrap();
+        w.write_all(b"<html xmlns=\"http://www.w3.org/1999/xhtml\"><body><nav epub:type=\"toc\" xmlns:epub=\"http://www.idpf.org/2007/ops\"><ol><li><a href=\"ch1.xhtml\">1</a></li></ol></nav></body></html>").unwrap();
+        w.start_file("OEBPS/ch1.xhtml", zip::write::SimpleFileOptions::default()).unwrap();
+        let img = if with_bad_image { r#"<img src="images/missing.jpg"/>"# } else { "" };
+        w.write_all(format!("<html xmlns=\"http://www.w3.org/1999/xhtml\"><body><p>正文</p>{img}</body></html>").as_bytes()).unwrap();
+        w.finish().unwrap();
+    }
+
+    #[test]
+    fn verify_accepts_a_complete_package() {
+        let base = temp_base("verify");
+        std::fs::create_dir_all(&base).unwrap();
+        let p = base.join("ok.epub");
+        write_test_epub(&p, false, false);
+        let report = verify_ai_epub(&p).unwrap();
+        assert_eq!(report.errors, 0, "{:?}", report.issues);
+        std::fs::remove_dir_all(&base).ok();
+    }
+
+    #[test]
+    fn verify_reports_missing_manifest_resource() {
+        let base = temp_base("verify");
+        std::fs::create_dir_all(&base).unwrap();
+        let p = base.join("missing.epub");
+        write_test_epub(&p, true, false);
+        let report = verify_ai_epub(&p).unwrap();
+        assert!(report.errors > 0);
+        assert!(report.issues.iter().any(|i| i.code == "missing_resource"));
+        std::fs::remove_dir_all(&base).ok();
+    }
+
+    #[test]
+    fn verify_reports_missing_image_reference() {
+        let base = temp_base("verify");
+        std::fs::create_dir_all(&base).unwrap();
+        let p = base.join("badimg.epub");
+        write_test_epub(&p, false, true);
+        let report = verify_ai_epub(&p).unwrap();
+        assert!(report.issues.iter().any(|i| i.code == "missing_image"));
+        std::fs::remove_dir_all(&base).ok();
+    }
+
+    #[test]
+    fn rebuild_recovers_items_after_the_blocking_edit_is_undone() {
+        // 先接受 a→A,导致后一条 "abc" 失配被跳过;把前一条拒绝后,
+        // 后一条必须自动重新落地,而不是永远停在「无法落地」。
+        let mut ch = chapter_with(
+            "<html><body><p>abc</p></body></html>",
+            vec![
+                item("e1", "a", "A", "accepted"),
+                item("e2", "abc", "XYZ", "accepted"),
+            ],
+        );
+        rebuild_chapter(&mut ch);
+        assert_eq!(ch.items[1].status, "skipped", "冲突时必须如实跳过");
+        ch.items[0].status = "rejected".into();
+        rebuild_chapter(&mut ch);
+        assert_eq!(ch.items[1].status, "accepted");
+        assert!(ch.rendered.contains("XYZ"));
+    }
+
+    #[test]
+    fn work_book_stem_strips_generated_suffixes() {
+        assert_eq!(work_book_stem("书名"), "书名");
+        assert_eq!(work_book_stem("书名-AI优化"), "书名");
+        assert_eq!(work_book_stem("书名-AI优化-12"), "书名");
+        assert_eq!(work_book_stem("书名-恢复"), "书名");
+        assert_eq!(work_book_stem("书名-恢复-3"), "书名");
+        // 正文里本来就有这几个字、但不是后缀的,不能动
+        assert_eq!(work_book_stem("我的AI优化笔记"), "我的AI优化笔记");
+        assert_eq!(work_book_stem("恢复"), "恢复");
+    }
+
+    #[test]
+    fn verify_accepts_parent_relative_manifest_href() {
+        let base = temp_base("verify");
+        std::fs::create_dir_all(&base).unwrap();
+        let p = base.join("parent.epub");
+        let f = std::fs::File::create(&p).unwrap();
+        let mut w = zip::ZipWriter::new(f);
+        let stored = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Stored);
+        w.start_file("mimetype", stored).unwrap();
+        w.write_all(b"application/epub+zip").unwrap();
+        w.start_file("META-INF/container.xml", zip::write::SimpleFileOptions::default()).unwrap();
+        w.write_all(br#"<?xml version="1.0"?><container xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>"#).unwrap();
+        w.start_file("OEBPS/content.opf", zip::write::SimpleFileOptions::default()).unwrap();
+        // href 相对 OPF 往上一级:包内实际路径是 Images/pic.jpg
+        w.write_all(br#"<?xml version="1.0" encoding="UTF-8"?><package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="id"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="id">x</dc:identifier><dc:title>T</dc:title><dc:language>zh</dc:language></metadata><manifest><item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/><item id="ch1" href="ch1.xhtml" media-type="application/xhtml+xml"/><item id="pic" href="../Images/pic.jpg" media-type="image/jpeg"/></manifest><spine><itemref idref="ch1"/></spine></package>"#).unwrap();
+        w.start_file("OEBPS/nav.xhtml", zip::write::SimpleFileOptions::default()).unwrap();
+        w.write_all(b"<html xmlns=\"http://www.w3.org/1999/xhtml\"><body><nav epub:type=\"toc\" xmlns:epub=\"http://www.idpf.org/2007/ops\"><ol><li><a href=\"ch1.xhtml\">1</a></li></ol></nav></body></html>").unwrap();
+        w.start_file("OEBPS/ch1.xhtml", zip::write::SimpleFileOptions::default()).unwrap();
+        w.write_all(b"<html xmlns=\"http://www.w3.org/1999/xhtml\"><body><p>text</p><img src=\"../Images/pic.jpg\"/></body></html>").unwrap();
+        w.start_file("Images/pic.jpg", zip::write::SimpleFileOptions::default()).unwrap();
+        w.write_all(b"not-a-real-jpeg").unwrap();
+        w.finish().unwrap();
+        let report = verify_ai_epub(&p).unwrap();
+        assert_eq!(report.errors, 0, "{:?}", report.issues);
+        std::fs::remove_dir_all(&base).ok();
+    }
+
+    #[test]
+    fn verify_reports_wrong_mimetype_content() {
+        let base = temp_base("verify");
+        std::fs::create_dir_all(&base).unwrap();
+        let p = base.join("badmime.epub");
+        let f = std::fs::File::create(&p).unwrap();
+        let mut w = zip::ZipWriter::new(f);
+        let stored = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Stored);
+        w.start_file("mimetype", stored).unwrap();
+        w.write_all(b"application/zip").unwrap();
+        w.finish().unwrap();
+        let report = verify_ai_epub(&p).unwrap();
+        assert!(report.issues.iter().any(|i| i.code == "mimetype" && i.level == "error"));
+        std::fs::remove_dir_all(&base).ok();
+    }
+
+    #[test]
+    fn builtin_presets_are_unique_and_not_deletable_names() {
+        let presets = builtin_presets();
+        let ids: std::collections::HashSet<_> = presets.iter().map(|p| p.id.clone()).collect();
+        assert_eq!(ids.len(), presets.len());
+        assert!(presets.iter().all(|p| p.builtin && p.id.starts_with("builtin:")));
+        assert!(presets.iter().any(|p| p.name == "古籍"));
+        assert!(presets.iter().any(|p| p.name == "学术文献"));
     }
 }

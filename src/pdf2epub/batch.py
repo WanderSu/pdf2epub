@@ -556,15 +556,18 @@ def clean_stage(book_md: Path, *, backend: str, work: Path, source: Path,
     bundle = collect_evidence(work, backend=backend)
     if bundle.note:
         logger.debug("[clean] 证据层: %s", bundle.note)
+    # 绝对路径:IR 会被桌面端的「页面复核」用来重新打开原始 PDF,
+    # 相对路径在安装版里会按安装根解析而找不到文件。
+    source_abs = str(source.resolve())
     producer = Producer.from_backend(
-        backend, source=str(source), source_sha256=file_fingerprint(source),
+        backend, source=source_abs, source_sha256=file_fingerprint(source),
         variant=VARIANT_ORIGINAL,
     )
     try:
         outcome = clean_book_md(
             book_md, backend=backend, evidence=list(bundle.items),
             total_pages=total_pages or bundle.total_pages,
-            variant=VARIANT_ORIGINAL, source=str(source), producer=producer,
+            variant=VARIANT_ORIGINAL, source=source_abs, producer=producer,
             options=options, images_dir=images_dir, title_hint=title_hint,
         )
     except CleanEngineError:
