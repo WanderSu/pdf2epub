@@ -222,7 +222,7 @@ OCR 或 PDF 提取出来的 Markdown 往往不能直接拿来阅读，因此转�
 下载最新的安装包，例如：
 
 ```text
-pdf2epub-v0.6.4-win-x64-setup.exe
+pdf2epub-v0.6.5-win-x64-setup.exe
 ```
 
 双击即可安装。默认**只为你自己安装**（装到 `%LOCALAPPDATA%\Programs\pdf2epub`，不弹 UAC），
@@ -233,14 +233,14 @@ pdf2epub-v0.6.4-win-x64-setup.exe
 静默安装（脚本/批量部署）：
 
 ```powershell
-pdf2epub-v0.6.4-win-x64-setup.exe /S /D=C:\Tools\pdf2epub
+pdf2epub-v0.6.5-win-x64-setup.exe /S /D=C:\Tools\pdf2epub
 ```
 
 `/D=` 必须是最后一个参数、且路径不加引号。
 
 **方式二：绿色压缩包**
 
-下载 `pdf2epub-v0.6.4-win-x64.zip`，解压后运行：
+下载 `pdf2epub-v0.6.5-win-x64.zip`，解压后运行：
 
 ```text
 pdf2epub.exe

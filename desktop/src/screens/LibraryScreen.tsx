@@ -12,6 +12,15 @@ import { AiWorkbench } from "./AiWorkbench";
 
 type SortKey = "date" | "title" | "size";
 
+/** 列宽(书脊 / 标题 / 作者 / 大小 / 页数 / 日期 / 操作)。
+ *  操作列要装下「打开 EPUB · 报告 · AI 优化 · 重新转换 · 删除」——英文
+ *  AI OPTIMIZE / RE-CONVERT 比中文长一截,固定 168px 只会把按钮折成两行
+ *  或挤出右边界,所以按语言预留宽度,并让这一列靠右对齐。 */
+const LIB_COLS: Record<Lang, string> = {
+  zh: "grid-cols-[44px_minmax(0,1fr)_minmax(0,128px)_68px_52px_68px_272px]",
+  en: "grid-cols-[44px_minmax(0,1fr)_minmax(0,128px)_68px_52px_68px_320px]",
+};
+
 /** EPUB 内的 cover-image 是最可信的缩略图来源。加载失败（旧书、无封面、损坏包）
  * 保留原来的文字书脊，不能因为一张图让书目行消失。 */
 function CoverThumb({ book }: { book: LibraryBook }) {
@@ -150,6 +159,7 @@ export function LibraryScreen({ lang, books, loading, outputDir, aiSettings = { 
   onDelete: (book: LibraryBook) => void;
 }) {
   const t = T[lang].library;
+  const cols = LIB_COLS[lang];
   const [sort, setSort] = useState<SortKey>("date");
   const [filter, setFilter] = useState<Backend | "All">("All");
   const [hoveredId, setHoveredId] = useState<string | null>(null);
@@ -288,7 +298,7 @@ export function LibraryScreen({ lang, books, loading, outputDir, aiSettings = { 
 
         {/* 书目 */}
         <div className="flex-1 overflow-auto scroll-area pl-8 pr-[var(--gutter)] py-4">
-          <div className="library-table grid grid-cols-[44px_minmax(0,1fr)_minmax(0,140px)_80px_64px_88px_168px] gap-4 pb-1.5 border-b border-[var(--border)]">
+          <div className={`library-table grid ${cols} gap-2.5 pb-1.5 border-b border-[var(--border)]`}>
             {["", t.colTitle, t.colAuthor, t.colSize, t.colPages, t.colDate, ""].map((h, i) => (
               <span key={i} className={`text-[10px] text-[var(--muted-foreground)] ${lang === "zh" ? "cjk" : "font-mono tracking-[0.1em] uppercase"}`}>{h}</span>
             ))}
@@ -319,7 +329,7 @@ export function LibraryScreen({ lang, books, loading, outputDir, aiSettings = { 
           {filtered.map((book, i) => (
             <div
               key={book.id}
-              className="library-table grid grid-cols-[44px_minmax(0,1fr)_minmax(0,140px)_80px_64px_88px_168px] gap-4 py-3 border-b border-[var(--border)] hover:bg-[var(--secondary)] transition-colors row-enter"
+              className={`library-table grid ${cols} gap-2.5 py-3 border-b border-[var(--border)] hover:bg-[var(--secondary)] transition-colors row-enter`}
               style={{ animationDelay: `${Math.min(i, 8) * 24}ms` }}
               onMouseEnter={() => setHoveredId(book.id)}
               onMouseLeave={() => setHoveredId(null)}
@@ -327,7 +337,7 @@ export function LibraryScreen({ lang, books, loading, outputDir, aiSettings = { 
             >
               <CoverThumb book={book} />
               <div className="min-w-0 flex flex-col justify-center gap-1">
-                <span className="font-serif text-[14px] text-[var(--foreground)] truncate">{book.title}</span>
+                <span className="font-serif text-[14px] text-[var(--foreground)] truncate" title={book.title}>{book.title}</span>
                 <div className="flex items-center gap-1.5">
                   <TypeBadge type={book.type} />
                   <BackendBadge backend={book.backend} />
@@ -339,11 +349,11 @@ export function LibraryScreen({ lang, books, loading, outputDir, aiSettings = { 
                   )}
                 </div>
               </div>
-              <span className={`text-[12px] text-[var(--muted-foreground)] truncate self-center ${lang === "zh" ? "cjk" : ""}`}>{book.author || "—"}</span>
+              <span className={`text-[12px] text-[var(--muted-foreground)] truncate self-center ${lang === "zh" ? "cjk" : ""}`} title={book.author || undefined}>{book.author || "—"}</span>
               <span className="font-mono text-[11px] text-[var(--muted-foreground)] tabular-nums self-center">{book.size}</span>
               <span className="font-mono text-[11px] text-[var(--muted-foreground)] tabular-nums self-center">{book.pages || "—"}</span>
               <span className="font-mono text-[11px] text-[var(--muted-foreground)] tabular-nums self-center">{(book.date || "").slice(5)}</span>
-              <div className={`flex items-center gap-3 self-center transition-opacity duration-[140ms] ${hoveredId === book.id ? "opacity-100" : "opacity-55"} focus-within:opacity-100`}>
+              <div className={`flex items-center justify-end gap-2.5 self-center whitespace-nowrap [&>button]:shrink-0 transition-opacity duration-[140ms] ${hoveredId === book.id ? "opacity-100" : "opacity-55"} focus-within:opacity-100`}>
                 <button onClick={() => onOpenEpub(book.epub)} className={`font-mono text-[10px] tracking-[0.06em] uppercase text-[var(--foreground)] hover:text-[var(--primary)] transition-colors ${lang === "zh" ? "cjk font-mono" : ""}`}>{t.openEpub}</button>
                 <Rule vertical />
                 <button
