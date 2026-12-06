@@ -971,6 +971,8 @@ PDF2EPUB_LIVE_OCR=1 uv run pytest tests/test_live_ocr_footnotes.py -q
 
 [docs/design.md](https://github.com/WanderSu/pdf2epub/blob/main/docs/design.md)
 
+后续计划、待办状态与版本规划见 [ROADMAP.md](https://github.com/WanderSu/pdf2epub/blob/main/ROADMAP.md)。
+
 > 用完整 URL 而非相对路径：发布包里只带 `README.md`，不带 `docs/`，相对链接在下载包的目录里是断的。
 
 ---
