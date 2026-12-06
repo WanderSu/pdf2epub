@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 from datetime import datetime
 from pathlib import Path
@@ -57,6 +58,15 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--log", default=None, help="日志文件(默认 logs/batch-<时间>.log)")
     p.add_argument("--no-log", action="store_true", help="不写日志文件(仅控制台)")
     p.add_argument("--verbose", "-v", action="store_true", help="详细日志")
+    # 页面复核(桌面端 AI 工作台):只读 IR/PDF,不重解析、不改任何产物
+    p.add_argument("--review-pages", action="store_true",
+                   help="输出每页的解析文本 / IR 块 / 疑似问题(JSON),供界面按页对照原始 PDF")
+    p.add_argument("--review-limit", type=int, default=0,
+                   help="配合 --review-pages:只输出前 N 页(0 = 全部)")
+    p.add_argument("--review-page", type=int, default=0,
+                   help="把 PDF 的第 N 页渲染成图片(配合 --review-image-out)")
+    p.add_argument("--review-image-out", default=None,
+                   help="--review-page 的输出图片路径(JPEG)")
     return p
 
 
@@ -78,7 +88,7 @@ def main(argv: list[str] | None = None) -> int:
         events.configure(stream=sys.stdout)
         sys.stdout = sys.stderr
 
-    if args.no_log or args.dry_run:
+    if args.no_log or args.dry_run or args.review_pages or args.review_page:
         log_file = None
     else:
         log_file = args.log or (Path.cwd() / "logs" / f"batch-{datetime.now().strftime('%Y%m%d-%H%M%S')}.log")
@@ -114,6 +124,26 @@ def main(argv: list[str] | None = None) -> int:
     # IR 预览(--dump-ir):只切片与落盘,不转换、不联网、不改 EPUB 输出
     if args.dump_ir:
         return _dump_ir(paths, Path(args.work))
+
+    # 页面复核:只读 IR 与 PDF,不重解析、不写任何产物(界面的「页面复核」视图)
+    if args.review_pages:
+        from pdf2epub.review import build_page_review, to_json
+        report = build_page_review(paths[0], args.work, limit=args.review_limit)
+        print(to_json(report))
+        return 0 if report.get("available") else 1
+
+    if args.review_page:
+        from pdf2epub.review import render_page
+        if not args.review_image_out:
+            print("--review-page 需要同时给出 --review-image-out", file=sys.stderr)
+            return 2
+        try:
+            print(json.dumps(render_page(paths[0], args.review_page, args.review_image_out),
+                             ensure_ascii=False))
+        except Exception as e:  # noqa: BLE001 - 渲染失败要如实回报
+            print(f"页面渲染失败: {e}", file=sys.stderr)
+            return 1
+        return 0
 
     # 预检(--dry-run):只检测与规划,不建目录、不调后端、不产出文件
     if args.dry_run:

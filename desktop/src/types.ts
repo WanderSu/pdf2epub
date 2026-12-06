@@ -256,6 +256,21 @@ export interface AiSettings {
 }
 
 export type AiChapterStatus = "changed" | "unchanged" | "failed" | "skipped" | "running" | "pending";
+/** 一条修改项的处置状态：accepted 写入、pending 待确认、rejected 拒绝、skipped 无法安全落地。 */
+export type AiEditStatus = "accepted" | "pending" | "rejected" | "skipped";
+
+export interface AiEditItem {
+  id: string;
+  find: string;
+  replace: string;
+  reason?: string | null;
+  confidence?: number | null;
+  status: AiEditStatus;
+  note?: string | null;
+  /** 原文里这段片段的前后文（去标签），不翻全文也能判断改的是哪儿。 */
+  before: string;
+  after: string;
+}
 
 /** 一章的校对结果；before_text / after_text 是去标签后的全文，供编辑器式预览。 */
 export interface AiChapter {
@@ -263,12 +278,23 @@ export interface AiChapter {
   title: string;
   status: AiChapterStatus;
   note?: string | null;
+  /** 已接受 / 待确认 / 已拒绝 / 已跳过 的条数。 */
   edits: number;
-  missed: number;
+  pending: number;
+  rejected: number;
+  skipped: number;
   before_chars: number;
   after_chars: number;
   before_text: string;
   after_text: string;
+  items: AiEditItem[];
+}
+
+export interface AiPreset {
+  id: string;
+  name: string;
+  instruction: string;
+  builtin: boolean;
 }
 
 export interface AiPreview {
@@ -276,9 +302,22 @@ export interface AiPreview {
   summary: string;
   /** 实际读到的 work/book.md 路径；没有上下文时为 null。 */
   context?: string | null;
+  /** 本次任务实际使用的配置：界面如实展示，复现时不用猜。 */
   model: string;
+  provider: string;
+  api_url: string;
+  preset_name: string;
+  temperature: number;
+  max_tokens: number;
+  created_at: number;
   total: number;
   changed: number;
+  failed: number;
+  unchanged: number;
+  skipped: number;
+  accepted: number;
+  pending: number;
+  rejected: number;
   chapters: AiChapter[];
 }
 
@@ -291,9 +330,87 @@ export interface AiProgress {
   title?: string;
   status?: AiChapterStatus;
   edits?: number;
+  pending?: number;
   before_chars?: number;
   after_chars?: number;
   note?: string | null;
+}
+
+/** 页面复核：每页一张卡，flags 全部是提示，不是结论。 */
+export interface AiPageFlag {
+  code: string;
+  level: "info" | "warning";
+  detail: string;
+}
+
+export interface AiPageBlock {
+  id: string;
+  kind: string;
+  chars: number;
+  preview: string;
+}
+
+export interface AiPage {
+  page: number;
+  chars: number;
+  blocks: AiPageBlock[];
+  flags: AiPageFlag[];
+  text: string;
+  truncated: boolean;
+}
+
+export interface AiPageReview {
+  schema: number;
+  available: boolean;
+  source: string;
+  work_dir: string;
+  total_pages: number;
+  pages: AiPage[];
+  summary: Record<string, number>;
+  notes: string[];
+}
+
+export interface AiVerifyIssue {
+  level: "error" | "warning";
+  code: string;
+  path: string;
+  message: string;
+}
+
+export interface AiHistoryEdit {
+  find: string;
+  replace: string;
+  reason?: string | null;
+  confidence?: number | null;
+}
+
+export interface AiHistoryChapter {
+  path: string;
+  title: string;
+  status: string;
+  accepted: AiHistoryEdit[];
+  rejected: AiHistoryEdit[];
+  skipped: number;
+}
+
+export interface AiHistoryEntry {
+  id: string;
+  at: number;
+  epub: string;
+  output?: string | null;
+  model: string;
+  provider: string;
+  api_url: string;
+  preset: string;
+  instruction: string;
+  temperature: number;
+  max_tokens: number;
+  accepted: number;
+  pending: number;
+  rejected: number;
+  skipped: number;
+  verification?: { errors: number; warnings: number; checked: number; issues: AiVerifyIssue[] } | null;
+  decisions: AiHistoryChapter[];
 }
 
 /** 渲染前就读好的设置:文件内容 + 清理开关的基线(引擎那侧的口径)。 */
@@ -311,7 +428,7 @@ export interface DefaultDirs {
   data: string;
 }
 
-export const APP_VERSION = "v0.6.2";
+export const APP_VERSION = "v0.6.3";
 export const MAX_RECENT = 8;
 
 /**
