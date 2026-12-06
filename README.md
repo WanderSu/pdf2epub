@@ -956,6 +956,8 @@ Design notes and the reasoning behind some of the technical choices are in:
 
 > Uses an absolute URL rather than a relative path: the release archive ships only `README.md`, not `docs/`, so a relative link would be broken inside the download.
 
+Planned work, current status and version planning are tracked in [ROADMAP.md](https://github.com/WanderSu/pdf2epub/blob/main/ROADMAP.md) (Chinese).
+
 ---
 
 ## Reporting issues
