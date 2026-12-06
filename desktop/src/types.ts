@@ -468,7 +468,7 @@ export interface DefaultDirs {
   data: string;
 }
 
-export const APP_VERSION = "v0.6.4";
+export const APP_VERSION = "v0.6.5";
 export const MAX_RECENT = 8;
 
 /**

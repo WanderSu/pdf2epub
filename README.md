@@ -220,7 +220,7 @@ Go to:
 Download the latest installer, for example:
 
 ```text
-pdf2epub-v0.6.4-win-x64-setup.exe
+pdf2epub-v0.6.5-win-x64-setup.exe
 ```
 
 Run it. By default it installs **for the current user only** (into
@@ -232,14 +232,14 @@ Upgrading is just running the newer installer — settings, library and paid par
 Silent install (for scripts / mass deployment):
 
 ```powershell
-pdf2epub-v0.6.4-win-x64-setup.exe /S /D=C:\Tools\pdf2epub
+pdf2epub-v0.6.5-win-x64-setup.exe /S /D=C:\Tools\pdf2epub
 ```
 
 `/D=` must come last, and the path must not be quoted.
 
 **Option 2: portable zip**
 
-Download `pdf2epub-v0.6.4-win-x64.zip`, unzip it and run:
+Download `pdf2epub-v0.6.5-win-x64.zip`, unzip it and run:
 
 ```text
 pdf2epub.exe

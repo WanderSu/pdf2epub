@@ -22,10 +22,10 @@ function makeBook(over: Partial<LibraryBook> = {}): LibraryBook {
 
 const noop = () => {};
 
-function renderLibrary(books: LibraryBook[], onDelete = noop) {
+function renderLibrary(books: LibraryBook[], onDelete = noop, lang: "zh" | "en" = "zh") {
   return render(
     <LibraryScreen
-      lang="zh"
+      lang={lang}
       books={books}
       loading={false}
       outputDir="C:/out"
@@ -36,6 +36,11 @@ function renderLibrary(books: LibraryBook[], onDelete = noop) {
       onDelete={onDelete}
     />,
   );
+}
+
+/** 取 .library-table 上的 grid-cols-[...] 模板(Tailwind 任意值里空格写成下划线) */
+function colsOf(el: HTMLElement): string {
+  return /grid-cols-\[([^\]]+)\]/.exec(el.className)?.[1] ?? "";
 }
 
 describe("LibraryScreen 标题 / 作者分列", () => {
@@ -54,6 +59,39 @@ describe("LibraryScreen 标题 / 作者分列", () => {
     expect(row.children[1].textContent).toContain("烧纸");
     expect(row.children[1].textContent).not.toContain("李沧东");
     expect(row.children[2].textContent).toBe("[韩] 李沧东");
+  });
+});
+
+describe("LibraryScreen 列宽", () => {
+  it("表头与数据行共用同一套列宽(否则列会串)", () => {
+    const { container } = renderLibrary([makeBook()]);
+    const [head, row] = [...container.querySelectorAll(".library-table")] as HTMLElement[];
+    expect(colsOf(head)).not.toBe("");
+    expect(colsOf(head)).toBe(colsOf(row));
+  });
+
+  it("操作列按语言预留宽度:英文文案更长,要给到 320px", () => {
+    const zh = renderLibrary([makeBook()]);
+    const [zhHead] = [...zh.container.querySelectorAll(".library-table")] as HTMLElement[];
+    // 中文:书脊 / 标题 / 作者 / 大小 / 页数 / 日期 / 操作
+    expect(colsOf(zhHead).split("_").pop()).toBe("272px");
+    zh.unmount();
+
+    const en = renderLibrary([makeBook()], noop, "en");
+    const [enHead, enRow] = [...en.container.querySelectorAll(".library-table")] as HTMLElement[];
+    expect(colsOf(enHead).split("_").pop()).toBe("320px");
+    expect(colsOf(enRow)).toBe(colsOf(enHead));
+  });
+
+  it("英文操作按钮不折行,整组靠右", () => {
+    renderLibrary([makeBook()], noop, "en");
+    const open = screen.getByText("OPEN EPUB");
+    const cluster = open.parentElement as HTMLElement;
+    // 折行会把「OPEN EPUB」拆成两行 / 挤出右边界,这正是原来的问题
+    expect(cluster.className).toContain("whitespace-nowrap");
+    expect(cluster.className).toContain("justify-end");
+    expect(screen.getByText("AI OPTIMIZE")).toBeTruthy();
+    expect(screen.getByText("RE-CONVERT")).toBeTruthy();
   });
 });
 
