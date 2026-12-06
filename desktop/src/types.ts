@@ -270,6 +270,10 @@ export interface AiEditItem {
   /** 原文里这段片段的前后文（去标签），不翻全文也能判断改的是哪儿。 */
   before: string;
   after: string;
+  /** 来自「按页重发」的页范围标签（如 `3-5`）；整章请求为 null。 */
+  scope?: string | null;
+  /** 页范围涉及的页码；同一批页重发会替换旧条目。 */
+  scope_pages?: number[];
 }
 
 /** 一章的校对结果；before_text / after_text 是去标签后的全文，供编辑器式预览。 */
@@ -350,6 +354,27 @@ export interface AiPageBlock {
   preview: string;
 }
 
+/** 逐字比对（v0.6.4）：原页文字层与解析文本的行级对照，全部只是提示。 */
+export interface AiPageDiff {
+  comparable: boolean;
+  reason: string;
+  pdf_chars: number;
+  text_chars: number;
+  /** 可比对字符的覆盖率；没有可比对内容时为 null。 */
+  coverage: number | null;
+  missing: { text: string; chars: number }[];
+  missing_chars: number;
+  missing_lines: number;
+  changed: { pdf: string; text: string; similarity: number }[];
+  changed_chars: number;
+  changed_lines: number;
+  extra: { text: string; chars: number }[];
+  extra_chars: number;
+  extra_lines: number;
+  /** 原页检测到的表格数量（仅当 IR 有表格块时尝试）。 */
+  table_pdf?: number | null;
+}
+
 export interface AiPage {
   page: number;
   chars: number;
@@ -357,6 +382,21 @@ export interface AiPage {
   flags: AiPageFlag[];
   text: string;
   truncated: boolean;
+  diff?: AiPageDiff | null;
+}
+
+/** 一章里由页码注释切出的页段，供「重发所选页」选择。 */
+export interface AiPageSpan {
+  label: string;
+  pages: number[];
+  chars: number;
+  selectable: boolean;
+}
+
+export interface AiChapterPages {
+  available: boolean;
+  note: string;
+  pages: AiPageSpan[];
 }
 
 export interface AiPageReview {
@@ -428,7 +468,7 @@ export interface DefaultDirs {
   data: string;
 }
 
-export const APP_VERSION = "v0.6.3";
+export const APP_VERSION = "v0.6.4";
 export const MAX_RECENT = 8;
 
 /**

@@ -193,10 +193,11 @@ need one re-conversion to get it.
 Any finished EPUB can be proofread from the Library screen with "AI OPTIMIZE": a model fixes typos, OCR mistakes and spurious line breaks, chapter by chapter.
 
 - One request per chapter, and the model answers with a list of exact replacements, each carrying a reason and a confidence score, instead of rewriting the chapter — a long book cannot lose content to a truncated answer.
-- Every edit can be accepted or rejected on its own, accepted/rejected in bulk per chapter, or the chapter can be re-asked; anything below 70% confidence or without a reason stays pending and is never applied automatically.
+- Every edit can be accepted or rejected on its own, accepted/rejected in bulk per chapter, or the chapter can be re-asked; you can also re-ask only one page or a page range within a chapter (split by the XHTML page markers), and the new edits are merged with their page scope while decisions on other pages stay untouched. Anything below 70% confidence or without a reason stays pending and is never applied automatically.
 - Every replacement must match the source exactly once; the chapter is re-checked as XML before writing, and a replacement that unbalances tags is marked "not applied" with the reason.
 - Presets and per-task config: five built-in presets (proofreading, typography, academic, classics, textbooks) plus your own saved prompts; endpoint, model, temperature and max output can be changed for one run without touching global settings.
 - Page review: the original PDF page next to the extracted text and IR blocks; blank, no-text, unattributed, short-page and garbled-text flags are hints, not verdicts.
+- Character-level diff: each line of the PDF text layer is located in the extracted text; missing lines, suspected typos (same position, different characters), extra lines and table-count mismatches are reported with samples. Pages without a PDF text layer are marked as not comparable instead of being called clean.
 - Before writing, the package is verified (mimetype, container/OPF, manifest, spine, well-formed XHTML, image references); on any error the partial output is deleted and the problem is reported with its file. Confirming saves a new `<name>-AI优化.epub`; the original is never overwritten.
 - Every save lands in the history (config, decisions, verification) and can be restored as a new file; the last 50 entries are kept locally. The output carries an AI marker in `content.opf` and the library shows an AI badge.
 
@@ -219,7 +220,7 @@ Go to:
 Download the latest installer, for example:
 
 ```text
-pdf2epub-v0.6.3-win-x64-setup.exe
+pdf2epub-v0.6.4-win-x64-setup.exe
 ```
 
 Run it. By default it installs **for the current user only** (into
@@ -231,14 +232,14 @@ Upgrading is just running the newer installer — settings, library and paid par
 Silent install (for scripts / mass deployment):
 
 ```powershell
-pdf2epub-v0.6.3-win-x64-setup.exe /S /D=C:\Tools\pdf2epub
+pdf2epub-v0.6.4-win-x64-setup.exe /S /D=C:\Tools\pdf2epub
 ```
 
 `/D=` must come last, and the path must not be quoted.
 
 **Option 2: portable zip**
 
-Download `pdf2epub-v0.6.3-win-x64.zip`, unzip it and run:
+Download `pdf2epub-v0.6.4-win-x64.zip`, unzip it and run:
 
 ```text
 pdf2epub.exe

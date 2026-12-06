@@ -120,3 +120,68 @@ def test_render_page_writes_a_real_image(tmp_path: Path) -> None:
     info = render_page(pdf, 1, out)
     assert Path(info["image"]).is_file()
     assert out.stat().st_size > 500
+
+
+def test_pdf_text_is_compared_line_by_line(tmp_path: Path) -> None:
+    """逐字比对(v0.6.4):漏行、疑似错字、多行都要标记,且只提示不改写。"""
+    import pymupdf
+
+    rows = [
+        "Line one: this text is fully preserved in the parsed output.",
+        "Line two: this sentence is dropped entirely from the parsed output.",
+        "Line three: this text has a single typo in the parsed output.",
+    ]
+    pdf = tmp_path / "book.pdf"
+    doc = pymupdf.open()
+    page = doc.new_page()
+    for i, line in enumerate(rows):
+        page.insert_text((72, 90 + i * 24), line)
+    doc.save(pdf)
+    doc.close()
+
+    parsed = "\n".join([
+        rows[0],
+        # 第二行整行丢掉 → text_loss
+        rows[2].replace("single", "singl"),
+        # 原页没有的整行 → text_extra
+        "Extra line: this line does not exist on the original page.",
+    ])
+    md = f"# 章\n\n{parsed}\n"
+    work = _work(tmp_path, md, [{"type": "text", "text": parsed, "page_idx": 0}], total_pages=1)
+    report = build_page_review(work)
+    page = report["pages"][0]
+    diff = page["diff"]
+
+    assert diff["comparable"] is True
+    assert diff["missing_lines"] == 1, "整行消失必须算漏行"
+    assert diff["changed_lines"] == 1, "位置对得上、只有一个字符不同 → 疑似错字"
+    assert diff["extra_lines"] >= 1, "解析里多出的整行要如实标出"
+    assert 0 < diff["coverage"] < 1
+    codes = {f["code"] for f in page["flags"]}
+    assert "text_loss" in codes
+    assert "text_diff" in codes
+    assert "text_extra" in codes
+    assert all(f["level"] in {"info", "warning"} for f in page["flags"])
+    assert report["summary"]["pages_compared"] == 1
+
+
+def test_pages_without_a_pdf_text_layer_are_not_judged(tmp_path: Path) -> None:
+    """扫描页没有文字层:判不了就明说,不写成「没问题」。"""
+    import pymupdf
+
+    pdf = tmp_path / "book.pdf"
+    doc = pymupdf.open()
+    doc.new_page()  # 空白页,没有文字层
+    doc.save(pdf)
+    doc.close()
+
+    parsed = "这一页是扫描图版,解析文本来自 OCR,但原页没有可提取的文字层。"
+    md = f"# 章\n\n{parsed}\n"
+    work = _work(tmp_path, md, [{"type": "text", "text": parsed, "page_idx": 0}], total_pages=1)
+    report = build_page_review(work)
+    page = report["pages"][0]
+    assert page["diff"]["comparable"] is False
+    assert page["diff"]["reason"]
+    codes = {f["code"] for f in page["flags"]}
+    assert "pdf_no_text" in codes
+    assert "text_loss" not in codes

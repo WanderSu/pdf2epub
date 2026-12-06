@@ -4,8 +4,8 @@ import { listen } from "@tauri-apps/api/event";
 import { T, type Lang } from "../i18n";
 import { Rule } from "../primitives";
 import type {
-  AiChapter, AiEditItem, AiHistoryEntry, AiPage, AiPageReview, AiPreset, AiPreview,
-  AiProgress, AiSettings, AiVerifyIssue, LibraryBook,
+  AiChapter, AiChapterPages, AiEditItem, AiHistoryEntry, AiPage, AiPageReview, AiPreset,
+  AiPreview, AiProgress, AiSettings, AiVerifyIssue, LibraryBook,
 } from "../types";
 
 /**
@@ -86,6 +86,14 @@ export function AiWorkbench({
   const [tab, setTab] = useState<Tab>("edits");
   const [busyEdit, setBusyEdit] = useState<string | null>(null);
   const [rerunning, setRerunning] = useState(false);
+
+  // 按页重发：只把选中页段送模型，其余页的审核决定保持不动。
+  const [pageRerunOpen, setPageRerunOpen] = useState(false);
+  const [pageRerun, setPageRerun] = useState<AiChapterPages | null>(null);
+  const [pageRerunLoading, setPageRerunLoading] = useState(false);
+  const [pageRerunError, setPageRerunError] = useState<string | null>(null);
+  const [pagePick, setPagePick] = useState<number[]>([]);
+  const [rerunPagesBusy, setRerunPagesBusy] = useState(false);
 
   // 任务级配置：默认取设置页的连接参数，每次任务可以单独改，不改全局设置。
   const [presets, setPresets] = useState<AiPreset[]>([]);
@@ -274,6 +282,50 @@ export function AiWorkbench({
         jobId: job.id, chapter: current.path,
       }));
     } catch (e) { setError(String(e)); } finally { setRerunning(false); }
+  };
+
+  // 打开面板 / 切章时重新读取这一章的页段：没有页码注释就直说不能按页重发。
+  const pageJobId = job?.id ?? "";
+  const pageChapter = current?.path ?? "";
+  useEffect(() => {
+    if (!pageRerunOpen || !pageJobId || !pageChapter) return;
+    let alive = true;
+    setPageRerunLoading(true);
+    setPageRerunError(null);
+    setPageRerun(null);
+    setPagePick([]);
+    void invoke<AiChapterPages>("ai_chapter_pages", { jobId: pageJobId, chapter: pageChapter })
+      .then(res => { if (alive) setPageRerun(res); })
+      .catch(e => { if (alive) setPageRerunError(String(e)); })
+      .finally(() => { if (alive) setPageRerunLoading(false); });
+    return () => { alive = false; };
+  }, [pageRerunOpen, pageJobId, pageChapter]);
+
+  const togglePageSpan = (pages: number[]) => {
+    if (pages.length === 0) return;
+    setPagePick(prev => {
+      const on = pages.every(p => prev.includes(p));
+      if (on) return prev.filter(p => !pages.includes(p));
+      return Array.from(new Set([...prev, ...pages])).sort((a, b) => a - b);
+    });
+  };
+
+  const rerunSelectedPages = async () => {
+    if (!job || !current) return;
+    if (pagePick.length === 0) { setPageRerunError(t.aiPickPagesFirst); return; }
+    setRerunPagesBusy(true);
+    setPageRerunError(null);
+    try {
+      syncChapter(await invoke<AiChapter>("ai_rerun_pages", {
+        jobId: job.id, chapter: current.path, pages: pagePick,
+      }));
+      setPagePick([]);
+      setPageRerunOpen(false);
+    } catch (e) {
+      setPageRerunError(String(e));
+    } finally {
+      setRerunPagesBusy(false);
+    }
   };
 
   const apply = () => {
@@ -575,7 +627,63 @@ export function AiWorkbench({
                     </button>
                   </>
                 )}
+                {job && current && current.status !== "running" && !saved && (
+                  <button onClick={() => setPageRerunOpen(v => !v)} disabled={rerunPagesBusy}
+                    className="border border-[var(--border)] px-3 py-1.5 font-mono text-[10px] uppercase disabled:opacity-40">
+                    {t.aiRerunPages}
+                  </button>
+                )}
               </div>
+              {pageRerunOpen && job && current && (
+                <div className="px-6 py-3 border-b border-[var(--border)] space-y-2 shrink-0 bg-[var(--secondary)]/40">
+                  <div className="flex items-center gap-3">
+                    <span className={`flex-1 text-[11px] leading-relaxed text-[var(--muted-foreground)] ${cjk}`}>
+                      {t.aiRerunPagesHint}
+                    </span>
+                    <button onClick={() => setPageRerunOpen(false)} disabled={rerunPagesBusy}
+                      className="font-mono text-[10px] uppercase text-[var(--muted-foreground)] hover:text-[var(--foreground)]">
+                      ×
+                    </button>
+                  </div>
+                  {pageRerunLoading && (
+                    <p className={`text-[11px] text-[var(--muted-foreground)] ${cjk}`}>{t.aiPageLoading}</p>
+                  )}
+                  {pageRerunError && <p className={`text-[11px] text-[var(--danger)] ${cjk}`}>{pageRerunError}</p>}
+                  {pageRerun && !pageRerun.available && (
+                    <p className={`text-[11px] leading-relaxed text-[var(--muted-foreground)] ${cjk}`}>{pageRerun.note}</p>
+                  )}
+                  {pageRerun?.available && (
+                    <>
+                      <div className="flex flex-wrap gap-1.5">
+                        {pageRerun.pages.map(span => {
+                          const on = span.pages.length > 0 && span.pages.every(p => pagePick.includes(p));
+                          return (
+                            <button
+                              key={`${span.label}-${span.pages.join(",")}`}
+                              onClick={() => togglePageSpan(span.pages)}
+                              disabled={!span.selectable || rerunPagesBusy}
+                              className={`border px-2 py-1 font-mono text-[10px] disabled:opacity-40 ${on
+                                ? "border-[var(--primary)] text-[var(--primary)] bg-[var(--secondary)]"
+                                : "border-[var(--border)] text-[var(--muted-foreground)] hover:text-[var(--foreground)]"}`}
+                            >
+                              {span.selectable ? span.label : t.aiPageSpanNoLabel} · {t.aiPageSpanChars(span.chars)}
+                            </button>
+                          );
+                        })}
+                      </div>
+                      <div className="flex items-center gap-3">
+                        <button onClick={() => void rerunSelectedPages()} disabled={rerunPagesBusy || pagePick.length === 0}
+                          className="border border-[var(--primary)] text-[var(--primary)] px-3 py-1.5 font-mono text-[10px] uppercase disabled:opacity-40">
+                          {rerunPagesBusy ? t.aiRerunPageRunning : t.aiRerunPages}
+                        </button>
+                        <span className="font-mono text-[10px] tabular-nums text-[var(--muted-foreground)]">
+                          {pagePick.length > 0 ? t.aiScopeTag(pagePick.join(",")) : ""}
+                        </span>
+                      </div>
+                    </>
+                  )}
+                </div>
+              )}
               <div className="flex-1 overflow-auto scroll-area px-6 py-5 space-y-3">
                 {!current && (
                   <p className={`text-[13px] text-[var(--muted-foreground)] ${cjk}`}>{t.aiPickChapter}</p>
@@ -593,6 +701,11 @@ export function AiWorkbench({
                         <span className="font-mono text-[9px] tracking-[0.08em] uppercase shrink-0" style={{ color: EDIT_COLOR[item.status] }}>
                           {t.aiEditStatus[item.status] ?? item.status}
                         </span>
+                        {item.scope && (
+                          <span className="font-mono text-[9px] tracking-[0.06em] uppercase px-1.5 py-0.5 border border-[var(--border)] text-[var(--muted-foreground)] shrink-0">
+                            {t.aiScopeTag(item.scope)}
+                          </span>
+                        )}
                         {item.confidence != null && (
                           <span className="font-mono text-[9px] tabular-nums text-[var(--muted-foreground)]">
                             {t.aiConfidence(item.confidence)}
@@ -791,6 +904,68 @@ export function AiWorkbench({
                               </div>
                             </div>
                           </div>
+                          {p.diff && (
+                            <div className="pt-3 border-t border-[var(--border)] space-y-2">
+                              <div className={mono}>{t.aiDiff}</div>
+                              {!p.diff.comparable ? (
+                                <p className={`text-[11px] leading-relaxed text-[var(--muted-foreground)] ${cjk}`}>
+                                  {t.aiDiffUnavailable(p.diff.reason)}
+                                </p>
+                              ) : (
+                                <>
+                                  <p className="font-mono text-[10px] tabular-nums text-[var(--muted-foreground)]">
+                                    {t.aiDiffSummary(
+                                      p.diff.coverage != null ? `${Math.round(p.diff.coverage * 100)}%` : "—",
+                                      p.diff.missing_chars, p.diff.changed_lines, p.diff.extra_chars,
+                                    )}
+                                  </p>
+                                  {p.diff.changed.length > 0 && (
+                                    <div className="space-y-1">
+                                      <div className={mono}>{t.aiDiffChanged}</div>
+                                      {p.diff.changed.map((c, i) => (
+                                        <p key={i} className={`text-[11px] leading-relaxed break-words ${cjk}`}>
+                                          <span className="line-through text-[var(--danger)]">{c.pdf}</span>
+                                          <span className="mx-1 text-[var(--muted-foreground)]">→</span>
+                                          <span className="text-[var(--ok)]">{c.text}</span>
+                                          <span className="ml-1 font-mono text-[9px] text-[var(--muted-foreground)] tabular-nums">
+                                            {Math.round(c.similarity * 100)}%
+                                          </span>
+                                        </p>
+                                      ))}
+                                    </div>
+                                  )}
+                                  {p.diff.missing.length > 0 && (
+                                    <div className="space-y-1">
+                                      <div className={mono}>{t.aiDiffMissing}</div>
+                                      {p.diff.missing.map((m, i) => (
+                                        <p key={i} className={`text-[11px] leading-relaxed break-words text-[var(--warn)] ${cjk}`}>
+                                          {m.text}
+                                        </p>
+                                      ))}
+                                    </div>
+                                  )}
+                                  {p.diff.extra.length > 0 && (
+                                    <div className="space-y-1">
+                                      <div className={mono}>{t.aiDiffExtra}</div>
+                                      {p.diff.extra.map((m, i) => (
+                                        <p key={i} className={`text-[11px] leading-relaxed break-words text-[var(--muted-foreground)] ${cjk}`}>
+                                          {m.text}
+                                        </p>
+                                      ))}
+                                    </div>
+                                  )}
+                                  {p.diff.table_pdf != null && (
+                                    <p className="font-mono text-[10px] text-[var(--muted-foreground)]">
+                                      {t.aiDiffPdfTable(p.diff.table_pdf)}
+                                    </p>
+                                  )}
+                                  {p.diff.changed.length === 0 && p.diff.missing.length === 0 && p.diff.extra.length === 0 && (
+                                    <p className={`text-[11px] text-[var(--muted-foreground)] ${cjk}`}>{t.aiDiffNoIssues}</p>
+                                  )}
+                                </>
+                              )}
+                            </div>
+                          )}
                         </>
                       );
                     })()}
