@@ -69,6 +69,10 @@ include = [
     "tests/test_console_encoding.py",
     "scripts/ci_scope.py",
     "scripts/ci_install_pandoc.py",
+    # 评测样本与运行器(T1):新代码必须过 ruff,纳入 ratchet 后 CI 才会真正卡住它们。
+    "scripts/eval_samples.py",
+    "scripts/make_eval_samples.py",
+    "tests/test_eval_samples.py",
 ]
 
 [tool.ruff.lint]

@@ -1,0 +1,2 @@
+sample,type,backend,status,dur_s,pipe_s,rss_mb,md_chars,img_md,img_epub,tables,math_md,math_epub,footnotes,verify_errors,verify_warnings,content_errors,content_warnings,human_verdict,human_notes,note
+text-book,text,pymupdf,done,38.561,19.28,180.8,629,2,3,0,0,0,0,0,0,0,0,unreviewed（无界面环境）,,示例行:请用实际结果替换
