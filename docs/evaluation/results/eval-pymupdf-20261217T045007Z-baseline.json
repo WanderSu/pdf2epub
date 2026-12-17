@@ -12,7 +12,9 @@
     "pandoc": "pandoc 3.14",
     "git_commit": "eca0b33",
     "timeout_s": 600,
-    "manifest": "samples/eval/manifest.json"
+    "manifest": "samples/eval/manifest.json",
+    "sealed_by": "计数 + 双层校验(verify/content 0/0) + matches_expect;人工抽检见 RG1",
+    "no_ui": true
   },
   "results": [
     {
@@ -90,8 +92,8 @@
       },
       "log_tail": "",
       "human": {
-        "verdict": "unreviewed",
-        "notes": ""
+        "verdict": "unreviewed（无界面环境）",
+        "notes": "无界面容器,未在 EPUB 阅读器中抽检;真机抽检见 RG1 / docs/evaluation/reader-spotcheck.md"
       },
       "produced_epub": true
     },
@@ -167,8 +169,8 @@
       },
       "log_tail": "",
       "human": {
-        "verdict": "unreviewed",
-        "notes": ""
+        "verdict": "unreviewed（无界面环境）",
+        "notes": "无界面容器,未在 EPUB 阅读器中抽检;真机抽检见 RG1 / docs/evaluation/reader-spotcheck.md"
       },
       "produced_epub": true
     },
@@ -245,8 +247,8 @@
       },
       "log_tail": "",
       "human": {
-        "verdict": "unreviewed",
-        "notes": ""
+        "verdict": "unreviewed（无界面环境）",
+        "notes": "无界面容器,未在 EPUB 阅读器中抽检;真机抽检见 RG1 / docs/evaluation/reader-spotcheck.md"
       },
       "produced_epub": true
     },
@@ -324,8 +326,8 @@
       },
       "log_tail": "",
       "human": {
-        "verdict": "unreviewed",
-        "notes": ""
+        "verdict": "unreviewed（无界面环境）",
+        "notes": "无界面容器,未在 EPUB 阅读器中抽检;真机抽检见 RG1 / docs/evaluation/reader-spotcheck.md"
       },
       "produced_epub": true
     },
@@ -404,8 +406,8 @@
       },
       "log_tail": "",
       "human": {
-        "verdict": "unreviewed",
-        "notes": ""
+        "verdict": "unreviewed（无界面环境）",
+        "notes": "无界面容器,未在 EPUB 阅读器中抽检;真机抽检见 RG1 / docs/evaluation/reader-spotcheck.md"
       },
       "produced_epub": true
     },
@@ -481,8 +483,8 @@
       },
       "log_tail": "",
       "human": {
-        "verdict": "unreviewed",
-        "notes": ""
+        "verdict": "unreviewed（无界面环境）",
+        "notes": "无界面容器,未在 EPUB 阅读器中抽检;真机抽检见 RG1 / docs/evaluation/reader-spotcheck.md"
       },
       "produced_epub": true
     },
@@ -535,8 +537,8 @@
       },
       "log_tail": "共 1 个文件待处理\n第 1 次尝试失败(损坏文件.pdf): Failed to open file '/opt/data/workspace/pdf2epub-wt/qa/samples/pdfs/损坏文件.pdf' as type pdf.\n  2s 后重试...\n第 2 次尝试失败(损坏文件.pdf): Failed to open file '/opt/data/workspace/pdf2epub-wt/qa/samples/pdfs/损坏文件.pdf' as type pdf.\n  4s 后重试...\n第 3 次尝试失败(损坏文件.pdf): Failed to open file '/opt/data/workspace/pdf2epub-wt/qa/samples/pdfs/损坏文件.pdf' as type pdf.\n失败: 损坏文件.pdf → Failed to open file '/opt/data/workspace/pdf2epub-wt/qa/samples/pdfs/损坏文件.pdf' as type pdf.(分类: input_error)\n批处理完成: 共 1, 成功 0, 跳过 0, 失败 1, 总耗时 0.0s",
       "human": {
-        "verdict": "unreviewed",
-        "notes": ""
+        "verdict": "unreviewed（无界面环境）",
+        "notes": "无界面容器,未在 EPUB 阅读器中抽检;真机抽检见 RG1 / docs/evaluation/reader-spotcheck.md"
       },
       "produced_epub": false
     },
@@ -611,8 +613,8 @@
       },
       "log_tail": "",
       "human": {
-        "verdict": "unreviewed",
-        "notes": ""
+        "verdict": "unreviewed（无界面环境）",
+        "notes": "无界面容器,未在 EPUB 阅读器中抽检;真机抽检见 RG1 / docs/evaluation/reader-spotcheck.md"
       },
       "produced_epub": true
     },
@@ -689,8 +691,8 @@
       },
       "log_tail": "",
       "human": {
-        "verdict": "unreviewed",
-        "notes": ""
+        "verdict": "unreviewed（无界面环境）",
+        "notes": "无界面容器,未在 EPUB 阅读器中抽检;真机抽检见 RG1 / docs/evaluation/reader-spotcheck.md"
       },
       "produced_epub": true
     },
@@ -767,8 +769,8 @@
       },
       "log_tail": "",
       "human": {
-        "verdict": "unreviewed",
-        "notes": ""
+        "verdict": "unreviewed（无界面环境）",
+        "notes": "无界面容器,未在 EPUB 阅读器中抽检;真机抽检见 RG1 / docs/evaluation/reader-spotcheck.md"
       },
       "produced_epub": true
     },
@@ -845,8 +847,8 @@
       },
       "log_tail": "",
       "human": {
-        "verdict": "unreviewed",
-        "notes": ""
+        "verdict": "unreviewed（无界面环境）",
+        "notes": "无界面容器,未在 EPUB 阅读器中抽检;真机抽检见 RG1 / docs/evaluation/reader-spotcheck.md"
       },
       "produced_epub": true
     }

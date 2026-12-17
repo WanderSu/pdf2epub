@@ -2,7 +2,9 @@
 
 > 对应 `docs/evaluation/method.md`。样本清单 `samples/eval/manifest.json`（T1，已合并）。
 > 原始结果：`docs/evaluation/results/eval-pymupdf-20261217T045007Z-baseline.json` / `.md`。
-> 人工抽检列仍为 `unreviewed`（§4 要求真在阅读器里看），待 @pdf-core 一起过一遍后补。
+> 人工抽检列统一记 `unreviewed（无界面环境）`（无界面容器，未在阅读器中抽检）；
+> 按 lead 口径封板 = 计数 + 双层校验达标 + `matches_expect`，真机阅读器验收见 RG1 /
+> `docs/evaluation/reader-spotcheck.md`。
 
 ## 运行信息
 
@@ -49,7 +51,11 @@
 7. **`complex-table`：跨页续表被拆成 2 个独立表格**（`md_tables=2`，第 2 页「表 1(续)」未与表 1 连续）。→ 归 T7「复杂表格」。
 8. **`special-chars`：真实排版上下标 `<sup>` 判定错位**（`H2<sup>O、CO</sup> …`，把相邻正文一起包进上标）；Unicode 上下标 / 希腊字母 / 数学符号 / 生僻汉字完整保留。→ 归 T8「上下标 / 特殊字符」。同一范围还有：脚注引擎 `REF_RE` 只认圈码、不认 `[1]` 式编号（见已知行为 4 的边界）。
 
-## 人工抽检状态
+## 人工抽检状态（按 lead 口径）
 
-- 全部 11 行 `human.verdict = unreviewed`。按 method.md §4，需在真实阅读器里确认图片可见、公式渲染、上下标/特殊字符显示、表格与阅读顺序、脚注回链后再填 `pass` / `issues`。
-- 计数与校验只能证明「没有断崖式丢失」，不能替代阅读器验收（三条验收基线之一）。
+- 全部 11 行 `human.verdict = unreviewed（无界面环境）`，notes 指向 RG1；**不写 `pass`**。
+- 基线封板条件（lead 已定）：计数 + 双层校验达标（`verify` / `content` 均 0/0）+ `matches_expect`；
+  该基线只作 T3/T4 的对照参照，**不是** EPUB 阅读器验收。
+- 硬基线「图片与公式必须在阅读器里能看」另设真机 gate **RG1**（执行者=用户真机，清单
+  `docs/evaluation/reader-spotcheck.md`）：不阻塞 T3/T4，但 v0.7.x 每轮宣称「有效」与发布前
+  必须通过；未过 RG1 的「改好了」不算数。

@@ -142,6 +142,20 @@ def test_cloud_sample_skipped_without_credentials(ev, manifest, monkeypatch):
     assert row["matches_expect"] is None   # 未跑就不判对错
 
 
+def test_carry_human_skips_no_ui_unreviewed(ev, tmp_path):
+    """`unreviewed（无界面环境）` 也是未抽检,不能被 --carry-human 当成已审核。"""
+    prev = tmp_path / "prev.json"
+    prev.write_text(json.dumps({"results": [
+        {"sample_id": "text-book", "backend": "pymupdf",
+         "human": {"verdict": "unreviewed（无界面环境）", "notes": "无界面"}},
+        {"sample_id": "formula", "backend": "pymupdf",
+         "human": {"verdict": "issues", "notes": "公式未渲染"}},
+    ]}, ensure_ascii=False), encoding="utf-8")
+    carried = ev._carry_human(prev)
+    assert ("text-book", "pymupdf") not in carried
+    assert carried[("formula", "pymupdf")]["verdict"] == "issues"
+
+
 def test_hash_mismatch_skips_by_default(ev, manifest):
     item = dict(next(i for i in manifest["samples"] if i["id"] == "text-book"))
     item["sha256"] = "0" * 64

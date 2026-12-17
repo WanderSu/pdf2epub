@@ -97,7 +97,7 @@ JSON 中每个 `(sample_id, backend)` 一条，Markdown 表每次评测每行一
 | footnotes | `metrics.md_footnotes` | Markdown 脚注定义数（`[^x]:`） |
 | verify E/W | `metrics.verify_errors/warnings` | 结构校验（`epub/verify.py`）失败/警告数 |
 | content E/W | `metrics.content_errors/warnings` | 内容对照（`epub/content.py`）失败/警告数 |
-| 人工抽检 | `human.verdict` / `human.notes` | `unreviewed` / `pass` / `issues` + 文字依据 |
+| 人工抽检 | `human.verdict` / `human.notes` | `unreviewed（无界面环境）` / `unreviewed` / `pass` / `issues` + 文字依据 |
 
 JSON 还保留：`sha256_expected/actual/hash_match`、`expect`、`matches_expect`、`exit_code`、
 `command`、`cpu_s`、`report`（backend / pdf_type / pages / cached / coverage / clean 统计）、
@@ -131,17 +131,16 @@ JSON 还保留：`sha256_expected/actual/hash_match`、`expect`、`matches_expec
 结果模板见 `docs/evaluation/results-template.csv`（列与上表一致）；真机阅读器抽检清单见
 `docs/evaluation/reader-spotcheck.md`。
 
-### 无界面环境的处理（待 lead 定口径）
+### 无界面环境与基线封板口径（lead 已定）
 
-评测容器无图形界面、无 EPUB 阅读器，无法真正肉眼验收（@pdf-core、@pdf-desktop 均确认）。
-可选口径：
-
-1. 基线以「计数 + 双层校验达标」封板，`human.verdict` 统一记 `unreviewed`，notes 写
-   `无界面环境未抽检`；T3/T4 等不依赖阅读器结论继续推进；
-2. 真机渲染抽检另列一项，由用户在 Windows 上用真实阅读器按 `reader-spotcheck.md` 过一遍，
-   结果回填 `human.verdict` 后重跑/`--carry-human` 合并。
-
-**不得**用解包 / 校验计数冒充「在阅读器里看过」。
+- 评测容器无图形界面、无 EPUB 阅读器，无法真正肉眼验收。`--no-ui` 运行时
+  `human.verdict` 统一记 `unreviewed（无界面环境）`，notes 指向 RG1；**永远不许写 `pass`**，
+  不得用解包 / 校验计数冒充「在阅读器里看过」。
+- **T2 基线封板条件**：计数 + 双层校验达标（`verify` / `content` 均 0/0）+ `matches_expect`。
+  它只是 T3/T4 后续改动的对照参照，**不是**阅读器验收，也不代表「全部质量已验收」。
+- **硬基线另有 gate**：图片 / 公式必须在阅读器里能看，是 v0.7.x 每轮宣称「有效」与发布前
+  必须通过的真机 gate（任务 RG1，执行者=用户真机，清单 `reader-spotcheck.md`）。RG1 不阻塞
+  T3/T4 开工，但没有它，任何「改好了」都不算数。
 
 ## 5. 可复现性与环境备注
 
