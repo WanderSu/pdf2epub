@@ -317,3 +317,35 @@ def make_mixed_pdf(path: Path, layout: str = "TTTSSTTT") -> Path:
     doc.save(path)
     doc.close()
     return path
+
+
+def make_two_column_pdf(path: Path, *, pages: int = 1) -> Path:
+    """现场生成两栏 PDF(左栏 x0≈55、右栏 x0≈312,栏沟清晰),供多栏阅读顺序用例。
+
+    与真实「双栏测试」同构:每栏多个段落、各自独立 textbox(块)、左缘稳定,
+    标题跨栏居中(单块)。每段正文带可断言的 ``左栏第N段`` / ``右栏第N段`` 前缀。
+    每个段落的文字要足够长,否则会被判成扫描版而跑去调云端 OCR(见 make_pdf 说明)。
+    """
+    import pymupdf
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    doc = pymupdf.open()
+    for p in range(pages):
+        page = doc.new_page(width=595, height=842)
+        page.insert_textbox(pymupdf.Rect(200, 60, 400, 90),
+                            f"双栏排版测试 第{p + 1}页", fontname="china-s", fontsize=16)
+        ys = [150.0, 230.0, 310.0, 390.0]
+        for n, y in enumerate(ys, start=1):
+            page.insert_textbox(
+                pymupdf.Rect(55, y, 275, y + 60),
+                f"左栏第{n}段:这是两栏排版中左边一栏的第{n}个段落,内容足够长以避免被判为扫描页。",
+                fontname="china-s", fontsize=10, lineheight=1.4,
+            )
+            page.insert_textbox(
+                pymupdf.Rect(312, y, 533, y + 60),
+                f"右栏第{n}段:这是两栏排版中右边一栏的第{n}个段落,长度同样足够以保持文字页判定。",
+                fontname="china-s", fontsize=10, lineheight=1.4,
+            )
+    doc.save(path)
+    doc.close()
+    return path
