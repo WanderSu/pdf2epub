@@ -24,6 +24,7 @@ from pathlib import Path
 
 import pymupdf4llm
 
+from pdf2epub.detector.columns import multi_column_pages
 from pdf2epub.markdown.bold import annotate_bold
 from pdf2epub.page_result import PageResult, merge_page_results
 
@@ -73,6 +74,54 @@ class PyMuPDFBackend(Backend):
         self.write_images = write_images
         self.bold_fonts = bold_fonts or []
 
+    def _extract_chunks(self, pdf_path: str | Path, images_abs: Path,
+                        pages: list[int] | None = None):
+        """按页提取 Markdown 块;多栏页走栏感知(rag)路径,其余保持默认路径。
+
+        pymupdf4llm 默认走 ``pymupdf.layout`` 版式模型,它对双栏正文的阅读顺序
+        识别会退化成「行主序交替 + 同高行并块致残」(实测 tasks.md T4 的
+        ``双栏测试.pdf``,见首次复现);而它的 rag 路径(基于 ``column_boxes``)
+        能正确给出栏优先顺序。这里**只在干净检出多栏时**切到 rag 路径,其余文档
+        零变更;判据的保守性见 detector/columns.py 模块说明。
+
+        返回 ``(chunks, used_columns)``:``used_columns`` 表示本次是否切换了
+        rag 路径(供 stats 与 debug 使用)。
+        """
+        multi = multi_column_pages(pdf_path)
+        if pages is not None:
+            use_columns = bool(set(pages) & set(multi))
+        else:
+            use_columns = bool(multi)
+
+        kwargs = {
+            "write_images": self.write_images,
+            "image_path": str(images_abs),
+            "page_chunks": True,
+        }
+        if pages is not None:
+            kwargs["pages"] = list(pages)
+
+        if not use_columns:
+            return pymupdf4llm.to_markdown(str(pdf_path), **kwargs), False
+
+        # 切换到 rag 路径,用完还原(单线程批处理,保存/还原全局状态即可)。
+        saved = getattr(pymupdf4llm, "_use_layout", True)
+        pymupdf4llm.use_layout(False)
+        try:
+            chunks = pymupdf4llm.to_markdown(str(pdf_path), **kwargs)
+        finally:
+            pymupdf4llm.use_layout(saved)
+
+        # rag 路径的 chunk metadata 不含 page_number(pymupdf_rag 的 get_metadata
+        # 只拷贝文档元数据),而默认布局路径会带。下游靠 meta["page_number"] 定页号,
+        # 这里按 rag 返回顺序补上(顺序 == 传入 pages 的顺序;pages 缺省时为 0..N-1),
+        # 保证两条路径的页归属一致 —— 否则 hybrid 流程对多栏文本页会拿错页号。
+        order = list(pages) if pages is not None else list(range(len(chunks)))
+        for chunk, pno in zip(chunks, order, strict=False):
+            meta = chunk.setdefault("metadata", {})
+            meta["page_number"] = pno + 1
+        return chunks, True
+
     def convert(self, pdf_path: str | Path, work_dir: str | Path) -> ConversionResult:
         """将电子版 PDF 转换为统一 Markdown + images/ + evidence.json。
 
@@ -86,12 +135,7 @@ class PyMuPDFBackend(Backend):
         images_abs = work_dir / IMAGES_DIR
         images_abs.mkdir(parents=True, exist_ok=True)
 
-        chunks = pymupdf4llm.to_markdown(
-            str(pdf_path),
-            write_images=self.write_images,
-            image_path=str(images_abs),
-            page_chunks=True,
-        )
+        chunks, used_columns = self._extract_chunks(pdf_path, images_abs)
         results: list[PageResult] = []
         evidence: list[dict] = []
         for i, chunk in enumerate(chunks):
@@ -118,11 +162,14 @@ class PyMuPDFBackend(Backend):
         write_local_evidence(work_dir, evidence,
                              backend=self.name, total_pages=len(results))
         img_count = len(list(images_abs.glob("*")))
+        stats = {"chars": len(md), "images": img_count, "pages": len(results)}
+        if used_columns:
+            stats["multi_column"] = True
         return ConversionResult(
             book_md=book_md,
             images_dir=images_abs,
             backend=self.name,
-            stats={"chars": len(md), "images": img_count, "pages": len(results)},
+            stats=stats,
         )
 
     def page_results(
@@ -144,13 +191,8 @@ class PyMuPDFBackend(Backend):
         if not page_idxs:
             return []
 
-        chunks = pymupdf4llm.to_markdown(
-            str(pdf_path),
-            pages=list(page_idxs),
-            write_images=self.write_images,
-            image_path=str(images_dir),
-            page_chunks=True,
-        )
+        chunks, _used_columns = self._extract_chunks(pdf_path, images_dir,
+                                                     pages=page_idxs)
         results: list[PageResult] = []
         for i, chunk in enumerate(chunks):
             meta = chunk.get("metadata") or {}
