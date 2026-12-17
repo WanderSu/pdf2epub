@@ -114,7 +114,6 @@ def _draw_table(page: pymupdf.Page, top: float, rows: list[list[str]],
     返回表格底边的 y 坐标。不依赖 PyMuPDF 的 table API:直接画线与写字,
     文本层顺序与视觉顺序一致,便于检验提取。
     """
-    w = 595
     m = 60
     col_w = [120, 120, 110, 125]
     row_h = 34
@@ -138,7 +137,7 @@ def _draw_table(page: pymupdf.Page, top: float, rows: list[list[str]],
             page.insert_text(pymupdf.Point(m + 8, y_text), row[0],
                              fontname=FONT, fontsize=10)
             xs = [m + col_w[0] + col_w[1], m + col_w[0] + col_w[1] + col_w[2]]
-            for ci, cell in zip((2, 3), row[1:]):
+            for ci, cell in zip((2, 3), row[1:], strict=True):
                 page.insert_text(pymupdf.Point(xs[ci - 2] + 8, y_text),
                                  cell, fontname=FONT, fontsize=10)
             continue

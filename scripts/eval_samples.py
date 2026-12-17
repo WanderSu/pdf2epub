@@ -35,7 +35,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -195,7 +195,7 @@ def _cmd_update_manifest(manifest_path: Path) -> int:
             if item.get(key) != val:
                 item[key] = val
                 changed += 1
-    data["updated_at"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    data["updated_at"] = datetime.now(UTC).isoformat(timespec="seconds")
     manifest_path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n",
                              encoding="utf-8")
     print(f"manifest 已更新: {manifest_path.relative_to(ROOT)} ({changed} 个字段变动)")
@@ -530,7 +530,7 @@ def main(argv: list[str] | None = None) -> int:
         raise SystemExit(f"--only 没有匹配到样本: {sorted(only)}")
 
     prev_human = _carry_human(Path(args.carry_human)) if args.carry_human else {}
-    started = datetime.now(timezone.utc)
+    started = datetime.now(UTC)
     rows = []
     for backend in backends:
         for item in items:
@@ -542,7 +542,7 @@ def main(argv: list[str] | None = None) -> int:
                   f"{'' if row['duration_s'] is None else str(row['duration_s']) + 's'} "
                   f"{row.get('skip_reason') or ''}", flush=True)
             rows.append(row)
-    finished = datetime.now(timezone.utc)
+    finished = datetime.now(UTC)
 
     result = {
         "schema": 1,
