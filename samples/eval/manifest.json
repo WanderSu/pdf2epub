@@ -1,0 +1,188 @@
+{
+  "schema": 1,
+  "description": "pdf2epub v0.7.x 固定评测样本清单(T1)。字段: id/file/type/categories/needs_cloud/expect/sha256/bytes/pages/notes。哈希以本清单为准,重算用 scripts/eval_samples.py --update-manifest。",
+  "samples": [
+    {
+      "id": "text-book",
+      "file": "samples/pdfs/中文电子书测试.pdf",
+      "type": "text",
+      "categories": [
+        "text",
+        "single_column",
+        "image",
+        "footnote",
+        "heading",
+        "cjk"
+      ],
+      "needs_cloud": false,
+      "expect": "success",
+      "notes": "单栏中文电子书:标题层级、2 张图片、页脚脚注、页码",
+      "sha256": "0fff7ce8ceb50891f9d97ee600caf69dcca2538e64c4bc3704244db4ee728851",
+      "bytes": 1275394,
+      "pages": 3
+    },
+    {
+      "id": "two-column",
+      "file": "samples/pdfs/双栏测试.pdf",
+      "type": "text",
+      "categories": [
+        "text",
+        "multi_column",
+        "reading_order"
+      ],
+      "needs_cloud": false,
+      "expect": "success",
+      "notes": "双栏排版 2 页:左右栏文本块交错,检验阅读顺序重组",
+      "sha256": "f95fc4d0be0861f02c096b63f0abd4c35b2dc0e3aafcef44b0de5789454223c4",
+      "bytes": 5090,
+      "pages": 2
+    },
+    {
+      "id": "formula",
+      "file": "samples/pdfs/公式测试.pdf",
+      "type": "text",
+      "categories": [
+        "text",
+        "formula",
+        "inline_math",
+        "display_math"
+      ],
+      "needs_cloud": false,
+      "expect": "success",
+      "notes": "xelatex 渲染的行内/行间/多行公式",
+      "sha256": "af94d7bb91355fd77929e167b40b81f80039dfeae853a9981a9a5c7ad445ec8a",
+      "bytes": 40389,
+      "pages": 1
+    },
+    {
+      "id": "scanned-formula",
+      "file": "samples/pdfs/扫描版公式测试.pdf",
+      "type": "scanned",
+      "categories": [
+        "scanned",
+        "formula",
+        "ocr"
+      ],
+      "needs_cloud": true,
+      "expect": "success",
+      "notes": "公式测试的 150dpi 纯图版,无文字层,需云端 OCR",
+      "sha256": "2d9f10a0ba2872b7e8c1c5f8227b3e444e29edad56b115b5779ee4d991fab216",
+      "bytes": 6533732,
+      "pages": 1
+    },
+    {
+      "id": "scanned-book",
+      "file": "samples/pdfs/扫描版测试.pdf",
+      "type": "scanned",
+      "categories": [
+        "scanned",
+        "ocr",
+        "image",
+        "footnote"
+      ],
+      "needs_cloud": true,
+      "expect": "success",
+      "notes": "中文电子书测试的 150dpi 纯图版 3 页,需云端 OCR",
+      "sha256": "2c24f2789b35cf82086f93ff5229ae7bb11c0ab12cd421978c140ea4752c37bc",
+      "bytes": 19590382,
+      "pages": 3
+    },
+    {
+      "id": "hybrid",
+      "file": "samples/pdfs/混合型测试.pdf",
+      "type": "hybrid",
+      "categories": [
+        "hybrid",
+        "page_routing",
+        "ocr"
+      ],
+      "needs_cloud": true,
+      "expect": "success",
+      "notes": "前 2 页文字层 + 第 3 页扫描图,检验页级路由",
+      "sha256": "5f264e6b24004963d5ed718492b251a12fba0085dddeee2ef7b20924a889e4ea",
+      "bytes": 7805801,
+      "pages": 3
+    },
+    {
+      "id": "corrupt",
+      "file": "samples/pdfs/损坏文件.pdf",
+      "type": "corrupt",
+      "categories": [
+        "negative",
+        "corrupt"
+      ],
+      "needs_cloud": false,
+      "expect": "failure",
+      "notes": "损坏文件(非合法 PDF):负向对照,应判失败且不产出 EPUB",
+      "sha256": "ace2af0942c2c04792f70fc77e0f3ffb099a271159beec9d0ccd768a95296ecc",
+      "bytes": 2048,
+      "pages": null
+    },
+    {
+      "id": "markdown",
+      "file": "samples/book_test.md",
+      "type": "markdown",
+      "categories": [
+        "markdown",
+        "passthrough"
+      ],
+      "needs_cloud": false,
+      "expect": "success",
+      "notes": "已 OCR 的 Markdown 输入:不重新 OCR,只清理与组装",
+      "sha256": "36da420431f9c954b7c46b60111287e069e29723f66138ae4e0cec5bd55251f1",
+      "bytes": 2684,
+      "pages": null
+    },
+    {
+      "id": "cross-page-image",
+      "file": "samples/pdfs/跨页图片测试.pdf",
+      "type": "text",
+      "categories": [
+        "text",
+        "cross_page_image",
+        "caption",
+        "image"
+      ],
+      "needs_cloud": false,
+      "expect": "success",
+      "notes": "一张图拆成上下两半跨两页 + 第 2 页题注(scripts/make_eval_samples.py 合成)",
+      "sha256": "ee15dce104bfc92acad492c05d68e26e0055ac9b822cce5bb1626f435061d466",
+      "bytes": 6771,
+      "pages": 2
+    },
+    {
+      "id": "complex-table",
+      "file": "samples/pdfs/复杂表格测试.pdf",
+      "type": "text",
+      "categories": [
+        "text",
+        "complex_table",
+        "merged_cells",
+        "table_continuation"
+      ],
+      "needs_cloud": false,
+      "expect": "success",
+      "notes": "合并表头单元格 + 跨页续表(第 2 页重复表头),2 页(合成)",
+      "sha256": "908d55417d941d5431bd005f6ff38a744cb73d96e0573549933172b92be998e0",
+      "bytes": 9912,
+      "pages": 2
+    },
+    {
+      "id": "special-chars",
+      "file": "samples/pdfs/特殊字符测试.pdf",
+      "type": "text",
+      "categories": [
+        "text",
+        "sub_superscript",
+        "special_chars",
+        "font_fallback"
+      ],
+      "needs_cloud": false,
+      "expect": "success",
+      "notes": "真实上下标排版、Unicode 上下标、希腊字母、数学符号、拉丁扩展、生僻汉字(合成)",
+      "sha256": "1c71fef130c41121cbad7bd4a100d0a9fb6715b9d28cfab7237c036ffe36c607",
+      "bytes": 416361,
+      "pages": 1
+    }
+  ]
+}
