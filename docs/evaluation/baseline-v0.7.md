@@ -39,14 +39,15 @@
 1. **本地路径公式落成图片**：`formula` 的 `md_math_display=0`、`epub_math=0` 但 `md_images=4`、`epub_images=5`（含封面）——PyMuPDF4LLM 把行间公式渲染为 PNG，公式数的语义要看图片与人工抽检；公式多的书走云端后端（design §6、ROADMAP 已知限制）。
 2. **扫描书在本地后端无文字层**：`scanned-formula` / `scanned-book` `md_chars=0`、`verify 0/1 (empty_chapters)`——本地 PyMuPDF 不 OCR；云端 MinerU / PaddleOCR-VL **未跑（无凭证）**，这两行只代表「没有云端 OCR 时的基线」，不能当成识别质量结论。
 3. **混合型只覆盖文字页**：`hybrid` 的 416 字符来自前 2 页文字层，第 3 页扫描图未解析（需云端），与页级路由设计一致。
-4. **文本层脚注未成为 Markdown 脚注**：`text-book` 的 `footnotes=0`、`epub_footnote_refs=0`——样本里的 `[1]` 是普通文本，本地后端不产出 `[^1]:` 结构（待 @pdf-core 确认是否列入已知行为）。
+4. **文本层脚注未成为 Markdown 脚注 —— 路径不覆盖，不是缺陷**：`text-book` 的 `footnotes=0`、`epub_footnote_refs=0`。脚注引擎 `markdown/footnotes.reconstruct_footnotes` **只在云端后端（MinerU / PaddleOCR）调用**，依赖结构化结果里的 `page_footnote` 块与圈码配对；`pymupdf` 路径（PyMuPDF4LLM 纯文字层 → Markdown）不产出这种块、也从未调用该引擎。**不要记成「引擎坏了」**。
+   - **边界（归 T8，不混入脚注这条）**：`reconstruct_footnotes` 的 `REF_RE` 只认圈码 `①②③`，不认 `[1]`/`[2]` 方括号编号；而 `text-book` 样本用的正是 `[1]` 式编号 —— 即使走云端后端也不会转换。这是引擎 marker 覆盖面缺口，交 T8「特殊字符 / 标记」范围评估。
 5. **`epub_images` 含封面**（口径见上）。
 
 ### 候选缺陷 / 第二波现成失败样本（待 @pdf-core 确认归类）
 
 6. **`cross-page-image`：第 1 页整张图在 `book.md` 丢失**（`md_images=1`，PDF 两页各 1 张图；`epub_images=2` 含封面）。→ 归 T5「跨页图片」。
 7. **`complex-table`：跨页续表被拆成 2 个独立表格**（`md_tables=2`，第 2 页「表 1(续)」未与表 1 连续）。→ 归 T7「复杂表格」。
-8. **`special-chars`：真实排版上下标 `<sup>` 判定错位**（`H2<sup>O、CO</sup> …`，把相邻正文一起包进上标）；Unicode 上下标 / 希腊字母 / 数学符号 / 生僻汉字完整保留。→ 归 T8「上下标 / 特殊字符」。
+8. **`special-chars`：真实排版上下标 `<sup>` 判定错位**（`H2<sup>O、CO</sup> …`，把相邻正文一起包进上标）；Unicode 上下标 / 希腊字母 / 数学符号 / 生僻汉字完整保留。→ 归 T8「上下标 / 特殊字符」。同一范围还有：脚注引擎 `REF_RE` 只认圈码、不认 `[1]` 式编号（见已知行为 4 的边界）。
 
 ## 人工抽检状态
 

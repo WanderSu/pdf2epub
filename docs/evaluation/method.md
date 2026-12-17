@@ -128,7 +128,20 @@ JSON 还保留：`sha256_expected/actual/hash_match`、`expect`、`matches_expec
 抽检后在结果 JSON 里改 `human.verdict` / `human.notes`（或在下一次运行用 `--carry-human`），
 再重新生成 Markdown 表；**未抽检就保持 `unreviewed`**，不得写 `pass`。
 
-结果模板见 `docs/evaluation/results-template.csv`（列与上表一致）。
+结果模板见 `docs/evaluation/results-template.csv`（列与上表一致）；真机阅读器抽检清单见
+`docs/evaluation/reader-spotcheck.md`。
+
+### 无界面环境的处理（待 lead 定口径）
+
+评测容器无图形界面、无 EPUB 阅读器，无法真正肉眼验收（@pdf-core、@pdf-desktop 均确认）。
+可选口径：
+
+1. 基线以「计数 + 双层校验达标」封板，`human.verdict` 统一记 `unreviewed`，notes 写
+   `无界面环境未抽检`；T3/T4 等不依赖阅读器结论继续推进；
+2. 真机渲染抽检另列一项，由用户在 Windows 上用真实阅读器按 `reader-spotcheck.md` 过一遍，
+   结果回填 `human.verdict` 后重跑/`--carry-human` 合并。
+
+**不得**用解包 / 校验计数冒充「在阅读器里看过」。
 
 ## 5. 可复现性与环境备注
 
