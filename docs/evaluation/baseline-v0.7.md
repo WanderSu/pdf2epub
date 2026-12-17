@@ -1,0 +1,54 @@
+# v0.7.x 基线评测（本地 pymupdf 后端） — T2
+
+> 对应 `docs/evaluation/method.md`。样本清单 `samples/eval/manifest.json`（T1，已合并）。
+> 原始结果：`docs/evaluation/results/eval-pymupdf-20261217T045007Z-baseline.json` / `.md`。
+> 人工抽检列仍为 `unreviewed`（§4 要求真在阅读器里看），待 @pdf-core 一起过一遍后补。
+
+## 运行信息
+
+- 命令：`uv run python scripts/eval_samples.py --backends pymupdf --label baseline`
+  （运行前需 `export PATH="/opt/data/.local/pandoc/usr/bin:$PATH"`，见 method.md 环境备注）
+- 时间（UTC）：2026-12-17 04:50:07 → 04:55:01
+- 环境：Python 3.12.16 · pandoc 3.14 · commit `eca0b33`（main，含 T1）
+- 后端：仅本地 `pymupdf`；MinerU / PaddleOCR-VL **未跑**（容器内无凭证）——本表不代表云端 OCR 质量。
+
+## 结果表
+
+| sample | type | status | dur(s) | pipe(s) | rss(MB) | md chars | img md/epub | tables | math md/epub | footnotes | verify E/W | content E/W |
+| --- | --- | --- | ---: | ---: | ---: | ---: | --- | ---: | --- | ---: | --- | --- |
+| text-book | text | done | 43.04 | 16.63 | 352.4 | 629 | 2/3 | 0 | 0/0 | 0 | 0/0 | 0/0 |
+| two-column | text | done | 30.49 | 9.13 | 355.0 | 417 | 0/1 | 0 | 0/0 | 0 | 0/0 | 0/0 |
+| formula | text | done | 25.44 | 5.2 | 265.6 | 366 | 4/5 | 0 | 0/0 | 0 | 0/0 | 0/0 |
+| scanned-formula | scanned | done | 27.68 | 6.49 | 279.3 | 0 | 0/1 | 0 | 0/0 | 0 | 0/1 (empty_chapters) | 0/0 |
+| scanned-book | scanned | done | 33.04 | 12.73 | 381.6 | 0 | 0/1 | 0 | 0/0 | 0 | 0/1 (empty_chapters) | 0/0 |
+| hybrid | hybrid | done | 28.69 | 10.56 | 364.3 | 416 | 2/3 | 0 | 0/0 | 0 | 0/0 | 0/0 |
+| corrupt | corrupt | failed | 21.68 | – | 180.4 | 0 | – | – | – | – | – | – |
+| markdown | markdown | done | 16.80 | 1.13 | 180.9 | 1106 | 2/2 | 1 | 2/4 | 2 | 0/0 | 0/0 |
+| cross-page-image | text | done | 21.03 | 5.28 | 363.0 | 213 | 1/2 | 0 | 0/0 | 0 | 0/0 | 0/0 |
+| complex-table | text | done | 23.21 | 8.16 | 379.8 | 304 | 0/1 | 2 | 0/0 | 0 | 0/0 | 0/0 |
+| special-chars | text | done | 20.41 | 6.72 | 275.4 | 537 | 0/1 | 0 | 0/0 | 0 | 0/0 | 0/0 |
+
+- `corrupt` 期望失败，`matches_expect=true`；其余与 `expect` 一致。
+- `epub_images` 含封面（`cover` 计入），故 `md_images + 1` 与 `epub_images` 接近属正常口径，不是缺陷。
+- `dur(s)` 含子进程启动/导入（容器内约 15s）；比较后端速度看 `pipe(s)`。
+
+## 基线解读（哪些是已知行为 / 哪些是候选缺陷）
+
+### 已知行为（ROADMAP「已知行为与限制」/ design.md，不作为新 bug）
+
+1. **本地路径公式落成图片**：`formula` 的 `md_math_display=0`、`epub_math=0` 但 `md_images=4`、`epub_images=5`（含封面）——PyMuPDF4LLM 把行间公式渲染为 PNG，公式数的语义要看图片与人工抽检；公式多的书走云端后端（design §6、ROADMAP 已知限制）。
+2. **扫描书在本地后端无文字层**：`scanned-formula` / `scanned-book` `md_chars=0`、`verify 0/1 (empty_chapters)`——本地 PyMuPDF 不 OCR；云端 MinerU / PaddleOCR-VL **未跑（无凭证）**，这两行只代表「没有云端 OCR 时的基线」，不能当成识别质量结论。
+3. **混合型只覆盖文字页**：`hybrid` 的 416 字符来自前 2 页文字层，第 3 页扫描图未解析（需云端），与页级路由设计一致。
+4. **文本层脚注未成为 Markdown 脚注**：`text-book` 的 `footnotes=0`、`epub_footnote_refs=0`——样本里的 `[1]` 是普通文本，本地后端不产出 `[^1]:` 结构（待 @pdf-core 确认是否列入已知行为）。
+5. **`epub_images` 含封面**（口径见上）。
+
+### 候选缺陷 / 第二波现成失败样本（待 @pdf-core 确认归类）
+
+6. **`cross-page-image`：第 1 页整张图在 `book.md` 丢失**（`md_images=1`，PDF 两页各 1 张图；`epub_images=2` 含封面）。→ 归 T5「跨页图片」。
+7. **`complex-table`：跨页续表被拆成 2 个独立表格**（`md_tables=2`，第 2 页「表 1(续)」未与表 1 连续）。→ 归 T7「复杂表格」。
+8. **`special-chars`：真实排版上下标 `<sup>` 判定错位**（`H2<sup>O、CO</sup> …`，把相邻正文一起包进上标）；Unicode 上下标 / 希腊字母 / 数学符号 / 生僻汉字完整保留。→ 归 T8「上下标 / 特殊字符」。
+
+## 人工抽检状态
+
+- 全部 11 行 `human.verdict = unreviewed`。按 method.md §4，需在真实阅读器里确认图片可见、公式渲染、上下标/特殊字符显示、表格与阅读顺序、脚注回链后再填 `pass` / `issues`。
+- 计数与校验只能证明「没有断崖式丢失」，不能替代阅读器验收（三条验收基线之一）。

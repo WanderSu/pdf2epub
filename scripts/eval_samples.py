@@ -216,9 +216,8 @@ def _env_for_child() -> dict[str, str]:
     env = dict(os.environ)
     old = env.get("PYTHONPATH")
     env["PYTHONPATH"] = str(SRC) + (os.pathsep + old if old else "")
-    pandoc_bin = Path("/opt/data/.local/pandoc/usr/bin")
-    if pandoc_bin.exists() and str(pandoc_bin) not in env.get("PATH", ""):
-        env["PATH"] = str(pandoc_bin) + os.pathsep + env.get("PATH", "")
+    # pandoc 定位交给引擎(epub/pandoc.py:_resolve_pandoc):沿用调用方 PATH 里的
+    # pandoc 或 PDF2EPUB_PANDOC,不在脚本里硬编码任何容器路径。
     return env
 
 
