@@ -216,9 +216,8 @@ def _env_for_child() -> dict[str, str]:
     env = dict(os.environ)
     old = env.get("PYTHONPATH")
     env["PYTHONPATH"] = str(SRC) + (os.pathsep + old if old else "")
-    pandoc_bin = Path("/opt/data/.local/pandoc/usr/bin")
-    if pandoc_bin.exists() and str(pandoc_bin) not in env.get("PATH", ""):
-        env["PATH"] = str(pandoc_bin) + os.pathsep + env.get("PATH", "")
+    # pandoc 定位交给引擎(epub/pandoc.py:_resolve_pandoc):沿用调用方 PATH 里的
+    # pandoc 或 PDF2EPUB_PANDOC,不在脚本里硬编码任何容器路径。
     return env
 
 
@@ -338,7 +337,8 @@ def _read_report(work_dir: Path, stem: str) -> dict | None:
 
 def _evaluate_sample(item: dict, backend: str, *, timeout: int,
                      allow_hash_mismatch: bool,
-                     prev_human: dict) -> dict:
+                     prev_human: dict,
+                     default_human: dict | None = None) -> dict:
     from pdf2epub.artifacts import sanitize_name
 
     path = ROOT / item["file"]
@@ -367,7 +367,8 @@ def _evaluate_sample(item: dict, backend: str, *, timeout: int,
         "metrics": None,
         "log_tail": "",
         "human": dict(prev_human.get((item["id"], backend),
-                                     {"verdict": "unreviewed", "notes": ""})),
+                                     default_human
+                                     or {"verdict": "unreviewed", "notes": ""})),
     }
     if not row["hash_match"] and not allow_hash_mismatch:
         row["status"] = "skipped"
@@ -471,7 +472,8 @@ def _emit_markdown(result: dict, out_path: Path) -> None:
         )
     lines += [
         "",
-        "> 人工抽检列默认 `unreviewed`;抽检后填 `pass` / `issues` 并在 notes 写依据。",
+        "> 人工抽检列默认 `unreviewed`;抽检后填 `pass` / `issues` 并在 notes 写依据"
+        "(`--no-ui` 运行时统一记 `unreviewed（无界面环境）`,不得冒充阅读器验收)。",
         "> `dur(s)` 是子进程墙钟(含 Python 启动/导入,容器内约 15s,见 method.md);"
         "`pipe(s)` 取自 `report.json` 的转换耗时。",
         "> 计数口径见 `docs/evaluation/method.md`;`-` 表示该层未产出/未运行。",
@@ -490,7 +492,7 @@ def _carry_human(prev_path: Path) -> dict:
     out = {}
     for r in data.get("results", []):
         human = r.get("human") or {}
-        if human.get("verdict", "unreviewed") != "unreviewed":
+        if not str(human.get("verdict", "unreviewed")).startswith("unreviewed"):
             out[(r.get("sample_id"), r.get("backend"))] = human
     return out
 
@@ -511,6 +513,8 @@ def main(argv: list[str] | None = None) -> int:
                     help="哈希不符仍运行(默认跳过并标 spec_mismatch)")
     ap.add_argument("--carry-human", default="",
                     help="从上一轮结果 JSON 带入已填的人工抽检结论")
+    ap.add_argument("--no-ui", action="store_true",
+                    help="无界面环境标记:人工抽检列默认记 unreviewed（无界面环境）")
     args = ap.parse_args(argv)
 
     manifest_path = Path(args.manifest)
@@ -530,6 +534,12 @@ def main(argv: list[str] | None = None) -> int:
         raise SystemExit(f"--only 没有匹配到样本: {sorted(only)}")
 
     prev_human = _carry_human(Path(args.carry_human)) if args.carry_human else {}
+    default_human = None
+    if args.no_ui:
+        default_human = {
+            "verdict": "unreviewed（无界面环境）",
+            "notes": "无界面容器,未在 EPUB 阅读器中抽检;真机抽检见 RG1 / docs/evaluation/reader-spotcheck.md",
+        }
     started = datetime.now(UTC)
     rows = []
     for backend in backends:
@@ -537,7 +547,8 @@ def main(argv: list[str] | None = None) -> int:
             print(f"[eval] {item['id']} ({backend}) ...", flush=True)
             row = _evaluate_sample(item, backend, timeout=args.timeout,
                                    allow_hash_mismatch=args.allow_hash_mismatch,
-                                   prev_human=prev_human)
+                                   prev_human=prev_human,
+                                   default_human=default_human)
             print(f"        -> {row['status']} "
                   f"{'' if row['duration_s'] is None else str(row['duration_s']) + 's'} "
                   f"{row.get('skip_reason') or ''}", flush=True)
@@ -557,6 +568,7 @@ def main(argv: list[str] | None = None) -> int:
                 f"--backends {','.join(backends)}"
                 + (f" --only {','.join(sorted(only))}" if only else "")
                 + (f" --label {args.label}" if args.label else "")
+                + (" --no-ui" if args.no_ui else "")
             ),
             "python": platform.python_version(),
             "platform": platform.platform(),
