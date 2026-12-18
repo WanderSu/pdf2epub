@@ -118,3 +118,14 @@ def test_multi_column_and_orphan_reasons_are_independent(tmp_path) -> None:
     result = PyMuPDFBackend(write_images=True).convert(pdf, tmp_path / "work")
     assert result.stats.get("image_orphan") is True
     assert "multi_column" not in result.stats, "单栏文档不应触发多栏理由"
+
+
+def test_image_risk_pages_skips_cover(tmp_path) -> None:
+    """封面页(第 1 页整页图)不算孤立图 —— 它单独走 cover.jpg 流程,不该再当正文图。"""
+    from conftest import make_pdf_with_cover
+
+    from pdf2epub.detector.images import image_risk_pages
+
+    pdf = make_pdf_with_cover(tmp_path / "cover.pdf", text_pages=2)
+    # 第 1 页是纯图页(封面),应被跳过;其余正文页无孤立图 → 返回空
+    assert image_risk_pages(pdf) == [], "封面页被误判为孤立图"

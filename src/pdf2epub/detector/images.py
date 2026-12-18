@@ -20,6 +20,8 @@ from __future__ import annotations
 
 import pymupdf
 
+from pdf2epub.cover import detect_cover
+
 #: 页底页脚带高度(点):``y1 > page_height - FOOTER_BAND`` 的文字块视为页码/页脚,
 #: 不参与「图片下方有没有正文」的判断 —— 否则页码会让「页底孤立图」永远有锚。
 FOOTER_BAND = 60.0
@@ -61,10 +63,18 @@ def detect_image_orphan(page: pymupdf.Page, *, footer_band: float = FOOTER_BAND)
 
 
 def image_risk_pages(pdf_path, *, footer_band: float = FOOTER_BAND) -> list[int]:
-    """0-indexed 的「孤立图/纯图页」页号列表;没有则返回空列表。"""
+    """0-indexed 的「孤立图/纯图页」页号列表;没有则返回空列表。
+
+    封面页(第 1 页整页图)不计入:它由 cover.detect_cover / render_cover 单独走
+    cover.jpg 流程,不该再被当成正文图提取 —— 否则同一个封面图会既当 cover.jpg、
+    又当正文插图出现一次(重复)。
+    """
+    cover_idx = 0 if detect_cover(pdf_path, 0).is_cover else None
     out: list[int] = []
     with pymupdf.open(pdf_path) as doc:
         for idx, page in enumerate(doc):
+            if idx == cover_idx:
+                continue
             if detect_image_orphan(page, footer_band=footer_band):
                 out.append(idx)
     return out
