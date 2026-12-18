@@ -319,6 +319,66 @@ def make_mixed_pdf(path: Path, layout: str = "TTTSSTTT") -> Path:
     return path
 
 
+def _solid_png(color: tuple[int, int, int], size: tuple[int, int] = (340, 204)) -> bytes:
+    """内存生成一张纯色 PNG(跨页图的上/下半用不同颜色区分)。"""
+    import pymupdf
+
+    pix = pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, size[0], size[1]))
+    pix.set_rect(pix.irect, color)
+    return pix.tobytes("png")
+
+
+def make_orphan_image_pdf(path: Path) -> Path:
+    """现场生成「页底孤立图」PDF:第 1 页图在正文流末尾之下(下方只有页脚),
+    第 2 页图在页顶、其下有题注 + 正文 —— 与真实「跨页图片测试」同构。
+
+    第 1 页图上半(蓝)、第 2 页图下半(绿)各自是独立图片,用于断言两半都不丢、
+    不重复。版式模型会漏掉第 1 页这张页底图,栏感知路径则应两者都落地。
+    """
+    import pymupdf
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    w, h = 595, 842
+    m = 60
+    doc = pymupdf.open()
+
+    # 第 1 页:标题 + 正文 + 页底图(正文流末尾之后)
+    p = doc.new_page(width=w, height=h)
+    p.insert_textbox(pymupdf.Rect(m, 60, w - m, 100), "跨页插图示例",
+                     fontname="china-s", fontsize=18)
+    p.insert_textbox(
+        pymupdf.Rect(m, 110, w - m, 200),
+        "本章用于验证跨页图片识别:图上半排在第 1 页底部,下半连同题注排在第 2 页顶部,"
+        "提取不应重复或遗漏其中任何一半,这段正文确保字数达到文字页检测阈值。",
+        fontname="china-s", fontsize=11, lineheight=1.7,
+    )
+    fig_x = (w - 340) / 2
+    p.insert_image(pymupdf.Rect(fig_x, 600, fig_x + 340, 600 + 204),
+                   stream=_solid_png((170, 200, 230)))
+    p.insert_textbox(pymupdf.Rect(m, h - 40, w - m, h - 20), "第 1 页",
+                     fontname="china-s", fontsize=9, align=pymupdf.TEXT_ALIGN_CENTER)
+
+    # 第 2 页:页顶图 + 题注 + 正文(题注锚在图片下方)
+    p = doc.new_page(width=w, height=h)
+    p.insert_image(pymupdf.Rect(fig_x, 60, fig_x + 340, 60 + 204),
+                   stream=_solid_png((180, 215, 180)))
+    p.insert_textbox(pymupdf.Rect(m, 280, w - m, 315),
+                     "图 1 跨页示意图(上半在第 1 页,下半在第 2 页)",
+                     fontname="china-s", fontsize=10, align=pymupdf.TEXT_ALIGN_CENTER)
+    p.insert_textbox(
+        pymupdf.Rect(m, 340, w - m, 430),
+        "读完这张跨页图后,下一段正文继续讨论跨页图片与题注的关联关系,"
+        "题注被当成普通正文或与图分到两章时,人工检查入口应当能提示出来。",
+        fontname="china-s", fontsize=11, lineheight=1.7,
+    )
+    p.insert_textbox(pymupdf.Rect(m, h - 40, w - m, h - 20), "第 2 页",
+                     fontname="china-s", fontsize=9, align=pymupdf.TEXT_ALIGN_CENTER)
+
+    doc.save(path)
+    doc.close()
+    return path
+
+
 def make_two_column_pdf(path: Path, *, pages: int = 1) -> Path:
     """现场生成两栏 PDF(左栏 x0≈55、右栏 x0≈312,栏沟清晰),供多栏阅读顺序用例。
 
