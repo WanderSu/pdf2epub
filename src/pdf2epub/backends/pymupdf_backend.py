@@ -24,6 +24,8 @@ from pathlib import Path
 
 import pymupdf4llm
 
+from pdf2epub.detector.columns import multi_column_pages
+from pdf2epub.detector.images import image_risk_pages
 from pdf2epub.markdown.bold import annotate_bold
 from pdf2epub.page_result import PageResult, merge_page_results
 
@@ -73,6 +75,62 @@ class PyMuPDFBackend(Backend):
         self.write_images = write_images
         self.bold_fonts = bold_fonts or []
 
+    def _extract_chunks(self, pdf_path: str | Path, images_abs: Path,
+                        pages: list[int] | None = None):
+        """按页提取 Markdown 块;有「版面缺陷」页时切栏感知(rag)路径,否则默认路径。
+
+        pymupdf4llm 默认走 ``pymupdf.layout`` 版式模型,对两类排版会静默损坏内容,
+        而它的 rag 路径(基于 ``column_boxes`` / ``output_images``)都能正确处理:
+
+        - 双栏正文 → 版式模型退化成「行主序交替 + 同高行并块致残」(tasks.md T4);
+        - 页底孤立图/纯图页 → 版式模型整张漏图、双层校验抓不到(tasks.md T5)。
+
+        这里在**干净检出**这两类版面缺陷时切到 rag 路径,其余文档零变更;判据的
+        保守性见 detector/columns.py 与 detector/images.py 的模块说明。
+
+        返回 ``(chunks, reasons)``:``reasons`` 是触发切 rag 的原因元组(可能含
+        ``multi_column`` / ``image_orphan``,空元组 = 未切换),供 stats 留痕。
+        """
+        multi = multi_column_pages(pdf_path)
+        orphan = image_risk_pages(pdf_path)
+        if pages is not None:
+            pset = set(pages)
+            reasons = [r for r, idxs in (("multi_column", multi),
+                                         ("image_orphan", orphan))
+                       if pset & set(idxs)]
+        else:
+            reasons = [r for r, idxs in (("multi_column", multi),
+                                         ("image_orphan", orphan)) if idxs]
+
+        kwargs = {
+            "write_images": self.write_images,
+            "image_path": str(images_abs),
+            "page_chunks": True,
+        }
+        if pages is not None:
+            kwargs["pages"] = list(pages)
+
+        if not reasons:
+            return pymupdf4llm.to_markdown(str(pdf_path), **kwargs), ()
+
+        # 切换到 rag 路径,用完还原(单线程批处理,保存/还原全局状态即可)。
+        saved = getattr(pymupdf4llm, "_use_layout", True)
+        pymupdf4llm.use_layout(False)
+        try:
+            chunks = pymupdf4llm.to_markdown(str(pdf_path), **kwargs)
+        finally:
+            pymupdf4llm.use_layout(saved)
+
+        # rag 路径的 chunk metadata 不含 page_number(pymupdf_rag 的 get_metadata
+        # 只拷贝文档元数据),而默认布局路径会带。下游靠 meta["page_number"] 定页号,
+        # 这里按 rag 返回顺序补上(顺序 == 传入 pages 的顺序;pages 缺省时为 0..N-1),
+        # 保证两条路径的页归属一致 —— 否则 hybrid 流程对多栏文本页会拿错页号。
+        order = list(pages) if pages is not None else list(range(len(chunks)))
+        for chunk, pno in zip(chunks, order, strict=False):
+            meta = chunk.setdefault("metadata", {})
+            meta["page_number"] = pno + 1
+        return chunks, tuple(reasons)
+
     def convert(self, pdf_path: str | Path, work_dir: str | Path) -> ConversionResult:
         """将电子版 PDF 转换为统一 Markdown + images/ + evidence.json。
 
@@ -86,12 +144,7 @@ class PyMuPDFBackend(Backend):
         images_abs = work_dir / IMAGES_DIR
         images_abs.mkdir(parents=True, exist_ok=True)
 
-        chunks = pymupdf4llm.to_markdown(
-            str(pdf_path),
-            write_images=self.write_images,
-            image_path=str(images_abs),
-            page_chunks=True,
-        )
+        chunks, reasons = self._extract_chunks(pdf_path, images_abs)
         results: list[PageResult] = []
         evidence: list[dict] = []
         for i, chunk in enumerate(chunks):
@@ -118,11 +171,14 @@ class PyMuPDFBackend(Backend):
         write_local_evidence(work_dir, evidence,
                              backend=self.name, total_pages=len(results))
         img_count = len(list(images_abs.glob("*")))
+        stats = {"chars": len(md), "images": img_count, "pages": len(results)}
+        for reason in reasons:
+            stats[reason] = True
         return ConversionResult(
             book_md=book_md,
             images_dir=images_abs,
             backend=self.name,
-            stats={"chars": len(md), "images": img_count, "pages": len(results)},
+            stats=stats,
         )
 
     def page_results(
@@ -144,13 +200,8 @@ class PyMuPDFBackend(Backend):
         if not page_idxs:
             return []
 
-        chunks = pymupdf4llm.to_markdown(
-            str(pdf_path),
-            pages=list(page_idxs),
-            write_images=self.write_images,
-            image_path=str(images_dir),
-            page_chunks=True,
-        )
+        chunks, _reasons = self._extract_chunks(pdf_path, images_dir,
+                                                pages=page_idxs)
         results: list[PageResult] = []
         for i, chunk in enumerate(chunks):
             meta = chunk.get("metadata") or {}

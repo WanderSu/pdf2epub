@@ -328,30 +328,41 @@ def _fold_ws(text: str) -> str:
 
 
 def _merge_consistency_evidence(records: list[Patch], patch: Patch, block: Block) -> bool:
-    """拼接删除的合法性:被删块确实是「刚被合并进上一块」的那一段。
+    """拼接/续表合并删除的合法性:被删块确实是「刚被并进上一块」的那一段。
 
     为什么需要它:逐页 OCR 的书里,跨页段落被拆成两段,证据层**没有**覆盖整段的
     结构块(每页各一段),`evidence.sufficient` 永远 False —— 这些拼接此前只能停在
     suggested,段落于是长期是碎的。判据换成**合并本身的一致性**:
 
-    1. 这条 ``delete_block`` 来自 ``join_lines``,且依赖一条已应用的 ``replace_text``;
+    1. 这条 ``delete_block`` 来自 ``join_lines``/``merge_table_continuation``,
+       且依赖一条已应用的 ``replace_text``;
     2. 依赖的 ``after`` 以依赖的 ``before`` 开头(即:只在末尾追加,没有重写原文);
-    3. 被删块的文本确实出现在追加的那段里。
+    3. 被删块的内容确实出现在追加的那段里(join_lines 是整块;续表合并丢弃了重复的
+       表头+分隔行,只校验数据行)。
 
-    「该不该拼」仍由规则层的文本判据负责(无句末标点 / 非块首 / 非目录 / 非诗行…);
-    这里只保证「删掉的就是刚拼进去的那段」,不会删到别的块。
+    「该不该拼/该不该并」仍由规则层的文本判据负责(无句末标点 / 续表标记 / 表头
+    逐字节相同…);这里只保证「删掉的就是刚并进去的那段」,不会删到别的块。
     """
-    if patch.rule_id != "join_lines" or patch.operation != "delete_block":
+    if patch.operation != "delete_block":
         return False
     dep = next((p for p in records if p.patch_id == patch.depends_on), None)
     if dep is None or dep.operation != "replace_text" or dep.after is None:
         return False
     before = _fold_ws(dep.before.text)
     joined = _fold_ws(dep.after.text)
-    piece = _fold_ws(block.text)
-    if not piece or not joined.startswith(before):
+    if not joined.startswith(before):
         return False
-    return piece in joined[len(before):]
+    if patch.rule_id == "join_lines":
+        piece = _fold_ws(block.text)
+        if not piece:
+            return False
+        return piece in joined[len(before):]
+    if patch.rule_id == "merge_table_continuation":
+        data = _fold_ws("\n".join(block.text.split("\n")[2:]))
+        if not data:
+            return False
+        return data in joined[len(before):]
+    return False
 
 
 def _content_gone(ir: BookIR, patch: Patch) -> bool:
