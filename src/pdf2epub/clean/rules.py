@@ -1499,6 +1499,147 @@ def check_image_refs(md: str, images_dir) -> tuple[str, ...]:
     return tuple(issues)
 
 
+# ================================================================ merge_table_continuation
+
+#: 显式续表标记(去前导 ``#`` 与空白后整块匹配):「表 1(续)」「表 1 续」「表1续」「续表」。
+#: 只认这种中文排版惯例;英文 ``Table (cont.)`` 等不碰(见 tasks.md T7 口径)。
+_CONTINUATION_CAPTION_RE = re.compile(
+    r"^(?:续表|表\s*\d+\s*(?:[（(]\s*续\s*[）)]|续))\s*$"
+)
+
+
+def _strip_heading_marks(text: str) -> str:
+    """剥掉标题前导 ``#`` 与空白,得到纯文字(续表标记判断/题文比对用)。"""
+    return re.sub(r"^#+\s*", "", (text or "").strip()).strip()
+
+
+def _table_header(text: str) -> tuple[str, ...]:
+    """表格前两行(表头行 + 分隔行);不足两行按实际行数返回。"""
+    return tuple(text.split("\n")[:2])
+
+
+def _table_data_rows(text: str) -> list[str]:
+    """表格数据行(表头行 + 分隔行之后)。"""
+    return text.split("\n")[2:]
+
+
+def _continuation_caption(block: Block) -> str | None:
+    """块是否「显式续表标记」;是则返回去空白后的标记原文,否则 None。
+
+    标题块(``## 表 1(续)``)与纯文字块都要认 —— 后端不同时续表题注可能是标题、
+    也可能是正文行。只认整块命中:块里塞了别的文字就不算。
+    """
+    text = _strip_heading_marks(block.text)
+    return text if _CONTINUATION_CAPTION_RE.match(text) else None
+
+
+def _adjacent_table(blocks: list[Block], start: int, step: int) -> Block | None:
+    """从 ``start`` 向 ``step`` 方向找最近的 ``table`` 块;中间只允许页码注释块。
+
+    中间夹了正文/标题/题注(非 page marker 的非 table 块)→ 返回 None,表示
+    「续表题注与表之间被别的内容隔开」,不是紧邻,不做合并。
+    """
+    idx = start + step
+    while 0 <= idx < len(blocks):
+        b = blocks[idx]
+        if b.kind == "table":
+            return b
+        if not _is_page_marker(b):
+            return None
+        idx += step
+    return None
+
+
+def propose_merge_table_continuation(ir: BookIR, *, first_id: int = 1) -> RuleProposal:
+    """跨页续表合并:识别「表 N(续)」并把续表的数据行并回主表。
+
+    跨页续表在页边界被截成两张表(``book.md`` 里就是两个 ``table`` 块 + 一个
+    ``表 N(续)`` 题注),后端救不了(见 tasks.md T7 实测 layout/rag 都拆表)。这里
+    用三条 Patch 表达合并,走 ``join_lines`` 同款 ``replace_text + delete_block``:
+
+    1. ``delete_block`` 删续表题注(``表 N(续)``);
+    2. ``replace_text`` 主表 = 主表原文 + 续表的**数据行**(重复表头 + 分隔行丢弃);
+    3. ``delete_block`` 删续表块,``depends_on`` 前置替换 —— 替换没成功绝不删块。
+
+    判据刻意保守(无歧义才合并):
+    - 续表题注必须整块匹配显式续标记(见 :data:`_CONTINUATION_CAPTION_RE`);
+    - 主表与续表的**表头行 + 分隔行逐字节相同**才认「同一张表的延续」;
+    - 续标记前后与表之间只允许页码注释块。
+    任一不满足就「只提示不自动改写」:产一条 ``suggested`` 记录(表头不一致时),
+    绝不走 EPUB 的 warning 通道(不踩「正常产物零告警」基线)。
+    """
+    blocks = [b for b in sorted(ir.editable_blocks, key=lambda b: b.order)]
+    patches: list[Patch] = []
+    notes: list[str] = []
+    id_counter = first_id
+    merged = 0
+    flagged = 0
+
+    def next_id() -> str:
+        nonlocal id_counter
+        pid = f"p{id_counter:04d}"
+        id_counter += 1
+        return pid
+
+    for i, blk in enumerate(blocks):
+        marker = _continuation_caption(blk)
+        if marker is None:
+            continue
+        cont = _adjacent_table(blocks, i, +1)
+        main = _adjacent_table(blocks, i, -1)
+        if cont is None or main is None:
+            continue            # 不是「题注紧邻续表」,不猜
+
+        header_ok = _table_header(main.text) == _table_header(cont.text)
+        data_rows = _table_data_rows(cont.text)
+        if not header_ok or not data_rows:
+            # 续标记成立但表头不一致(或续表无数据行):按「无法可靠判断→只提示」
+            # 留 suggested 记录,不清正文、不报警告。
+            patches.append(Patch.propose(
+                patch_id=next_id(), rule_id="merge_table_continuation", block=blk,
+                operation="delete_block", evidence=_line_evidence(blk.text),
+                confidence="heuristic", risk="high",
+            ).with_outcome(
+                "suggested", skip_reason="evidence_insufficient",
+                validation=Validation(notes=(
+                    "疑似续表标记但未合并:"
+                    "主/续表表头不一致" if not header_ok else "续表无数据行",)),
+            ))
+            flagged += 1
+            continue
+
+        # 三条 Patch:主表追加数据行 → 删题注 / 删续表(两条删除都依赖前置替换成功;
+        # 替换失败就都跳过,不留「题注删了、表却没并」的半修复)
+        new_main = main.text + "\n" + "\n".join(data_rows)
+        rep_patch = Patch.propose(
+            patch_id=next_id(), rule_id="merge_table_continuation", block=main,
+            operation="replace_text", after_text=new_main,
+            evidence=_line_evidence(marker),
+            confidence="derived", risk="medium",
+        )
+        rep_id = rep_patch.patch_id
+        patches.append(rep_patch)
+        cap_patch = Patch.propose(
+            patch_id=next_id(), rule_id="merge_table_continuation", block=blk,
+            operation="delete_block", evidence=_whole_block_evidence(blk),
+            confidence="derived", risk="low",
+        )
+        patches.append(_dc_replace(cap_patch, depends_on=rep_id))
+        del_patch = Patch.propose(
+            patch_id=next_id(), rule_id="merge_table_continuation", block=cont,
+            operation="delete_block", evidence=_line_evidence("".join(data_rows)),
+            confidence="derived", risk="high",
+        )
+        patches.append(_dc_replace(del_patch, depends_on=rep_id))
+        merged += 1
+
+    if merged:
+        notes.append(f"跨页续表合并 {merged} 处(删除续表题注 + 数据行并入主表)")
+    if flagged:
+        notes.append(f"疑似续表 {flagged} 处未合并(表头不一致/无数据行),已记 suggested")
+    return RuleProposal("merge_table_continuation", tuple(patches), tuple(notes))
+
+
 # ================================================================ 驱动
 
 _PROPOSERS = {
@@ -1507,6 +1648,7 @@ _PROPOSERS = {
     "front_matter": propose_front_matter,
     "cjk_spaces": propose_cjk_spaces,
     "blank_lines": propose_blank_lines,
+    "merge_table_continuation": propose_merge_table_continuation,
     "trailing_spaces": propose_trailing_spaces,
     "join_lines": propose_join_lines,
     "ocr_spaces": propose_ocr_spaces,
