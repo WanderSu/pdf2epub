@@ -97,6 +97,14 @@ POLICY: tuple[RulePolicy, ...] = (
         "且只在含中文的行上生效;与 legacy 同源",
     ),
     RulePolicy(
+        "merge_table_continuation", "derived", True,
+        "跨页续表合并:认同「显式续标记(表 N(续)/表 N 续/续表)+ 主/续表表头逐字节相同」,"
+        "全是可数的结构判据,不是猜测;三条 Patch(删题注 + replace_text 追加数据行 + "
+        "删续表)可撤销,续表删除依赖前置替换成功;表头不一致只产 suggested 提示,"
+        "不改正文、不报警告。排在 headings 之前:续表的「表 N(续)」题注要先删掉,"
+        "标题层级归一才不会把它当一层结构处理",
+    ),
+    RulePolicy(
         "headings", "derived", True,
         "空标题(只有 #)、整书层级基准(章落在第几级)、层级跳跃(> 上一级 +1)都是"
         "结构事实;只改 # 的个数,不动标题文字。基准归一让「章」回到第 1 级 —— "

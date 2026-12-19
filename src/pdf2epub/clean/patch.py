@@ -82,6 +82,8 @@ RULE_IDS: tuple[str, ...] = (
     "trailing_spaces",
     # --- 卷首去重(封面/扉页已另作 cover.jpg)---
     "front_matter",
+    # --- T7 加法:跨页续表合并(parse 出的两个 table 块 + 「表 N(续)」题注并回一张)---
+    "merge_table_continuation",
 )
 
 OPERATIONS: tuple[str, ...] = (
