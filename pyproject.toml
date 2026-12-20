@@ -28,7 +28,7 @@ dev = [
     "pytest>=9.2.0",
     # 钉死版本：CI 用 uv run ruff check，不再用浮动的 uvx ruff check
     #（上游发新版规则会让与改动无关的 PR 突然变红）
-    "ruff==0.17.6",
+    "ruff==0.17.7",
 ]
 
 [tool.pytest.ini_options]
