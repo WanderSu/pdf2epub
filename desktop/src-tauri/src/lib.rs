@@ -298,6 +298,13 @@ fn failure_message(outcome: &EngineOutcome, stderr_tail: &str, exit_desc: &str) 
     format!("转换失败({exit_desc})")
 }
 
+/// 「EPUB 样式」透传给引擎的取值:空串与 "default" 都表示「默认样式」,不给 --css。
+/// 抽出来是为了能单测 —— 让 "default" 混进 `--css default` 也解析得通,但挡掉更
+/// 干净:引擎收到的永远是明确的样式名或路径。
+fn css_arg(css: Option<&str>) -> Option<&str> {
+    css.map(str::trim).filter(|s| !s.is_empty() && *s != "default")
+}
+
 /// 转换一个文件:调用 ebook-converter CLI,stdout 逐行推送进度事件。
 ///
 /// `force=true` = 用户明确要求重转(重试 / 重新入队 / 改用 OCR):必须真的重跑,
@@ -326,6 +333,9 @@ async fn convert_file(
     //  照样会命中已计费的解析结果(几秒完成、产物一模一样)。用户指着「重新解析」
     //  要的是真的重跑时必须能表达出来,否则只能靠删 work/ 猜。
     no_resume: Option<bool>,
+    //  桌面端「EPUB 样式」:内置样式名(novel / academic / modern)或自定义 .css 的
+    //  绝对路径。空 / "default" = 不给 --css,引擎用随包的 config/book.css。
+    css: Option<String>,
 ) -> Result<ConvertResult, String> {
     let state: State<CliConfig> = app.state();
     let cli = match cli_path {
@@ -389,6 +399,10 @@ async fn convert_file(
     // 用户明确要求**重新解析** → --no-resume(忽略已落盘的云端结果;会重新计费)
     if no_resume.unwrap_or(false) {
         cmd.arg("--no-resume");
+    }
+    // 桌面端「EPUB 样式」:内置名或自定义 .css 路径(由引擎按 config 目录解析)
+    if let Some(style) = css_arg(css.as_deref()) {
+        cmd.arg("--css").arg(style);
     }
 
     let app2 = app.clone();
@@ -829,6 +843,9 @@ struct SettingsFile {
     /// 存全量会把「用户没意见」也变成「用户要这样」,config.yaml 从此管不着它。
     clean: BTreeMap<String, bool>,
     strict: Option<bool>,
+    /// EPUB 样式:内置名(default / novel / academic / modern)或自定义 .css 绝对路径。
+    /// 缺省 / "default" = 随包的 config/book.css。
+    css: Option<String>,
     recent: Vec<RecentEntry>,
     ai: Option<AiSettings>,
 }
@@ -5542,6 +5559,29 @@ mod tests {
         // 空对象也不能炸(用户把文件清空了)
         let empty: SettingsFile = serde_json::from_str("{}").unwrap();
         assert_eq!(empty.output_dir, None);
+        assert_eq!(empty.css, None);
+    }
+
+    #[test]
+    fn settings_file_keeps_the_selected_css() {
+        // 自定义 .css 的绝对路径含反斜杠:往返一次必须原样保留
+        let s = SettingsFile {
+            css: Some(r"D:\书\样式\我的.css".to_string()),
+            ..Default::default()
+        };
+        let back: SettingsFile =
+            serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
+        assert_eq!(back.css.as_deref(), Some(r"D:\书\样式\我的.css"));
+    }
+
+    #[test]
+    fn css_arg_omits_default_and_blank_values() {
+        assert_eq!(css_arg(None), None);
+        assert_eq!(css_arg(Some("")), None);
+        assert_eq!(css_arg(Some("  ")), None);
+        assert_eq!(css_arg(Some("default")), None);
+        assert_eq!(css_arg(Some(" novel ")), Some("novel"));
+        assert_eq!(css_arg(Some(r"D:\x\my.css")), Some(r"D:\x\my.css"));
     }
 
     #[test]

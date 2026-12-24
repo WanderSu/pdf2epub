@@ -102,6 +102,45 @@ def book_css() -> Path:
     return config_dir() / "book.css"
 
 
+#: 内置 EPUB 样式名。``default`` 就是随包的 ``config/book.css``;其余在
+#: ``config/styles/<名字>.css``。CLI ``--css`` 与桌面端「EPUB 样式」共用这份名单。
+BUILTIN_STYLES = ("default", "novel", "academic", "modern")
+
+
+def styles_dir() -> Path:
+    """内置样式目录(``config/styles/``)。"""
+    return config_dir() / "styles"
+
+
+def resolve_css(value: str | Path | None) -> Path:
+    """把样式选择解析成 CSS 文件路径。
+
+    - 空 / ``default`` → :func:`book_css`(随包默认样式)
+    - 内置名(``novel`` / ``academic`` / ``modern``)→ ``config/styles/<名>.css``
+    - 其余一律当文件路径(自定义 .css,必须真实存在)
+
+    解析不到抛 :class:`FileNotFoundError`,文案里带上可选的内置名。**不静默回退到
+    默认样式**:选了却没生效,用户只会以为程序没理会他的选择。
+    """
+    if value is None:
+        return book_css()
+    text = str(value).strip()
+    name = text.lower()
+    if not name or name == "default":
+        return book_css()
+    if name in BUILTIN_STYLES:
+        path = styles_dir() / f"{name}.css"
+        if path.is_file():
+            return path
+        raise FileNotFoundError(
+            f"内置样式 {name} 缺少文件: {path}(可选: {', '.join(BUILTIN_STYLES)})")
+    path = Path(text).expanduser()
+    if path.is_file():
+        return path
+    raise FileNotFoundError(
+        f"找不到样式文件: {text}(也可用内置名: {', '.join(BUILTIN_STYLES)})")
+
+
 def perms_lock_enabled() -> bool:
     """是否收紧凭证文件权限。
 

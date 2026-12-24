@@ -757,6 +757,7 @@ ebook-converter <文件或目录>... [-o 输出目录] [选项]
 | `--clean-enable LIST` | 开启指定的 Markdown 清理规则；用于覆盖 `config.yaml` 里写死的 `false`。两边都写同一项时以 `--clean-disable` 为准 |
 | `--strict` | 严格模式：内容对照的「疑似缩水」也判失败（默认只警告）。致命校验错误在任何模式下都会判失败 |
 | `--lang LANG` | 指定 EPUB 语言（如 `zh-CN`、`en`、`ja`），默认按正文自动判断 |
+| `--css NAME\|PATH` | EPUB 样式：内置名（`default` / `novel` / `academic` / `modern`）或自定义 `.css` 的路径；默认用 `config/book.css`。桌面端在「设置 → EPUB 样式」里点选同一套选项 |
 | `--dry-run` | 只进行转换前检查，不生成文件 |
 | `--json` | 配合 `--dry-run`，以 JSON 输出预检结果 |
 | `--json-events` | 以 JSON Lines 输出阶段事件，供桌面端使用 |

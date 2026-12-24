@@ -2,7 +2,7 @@ import { describe, it, expect, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
 import { Switch, ToggleSwitch } from "../primitives";
 import { SettingsScreen } from "./SettingsScreen";
-import { CLEAN_DEFAULTS, CLEAN_KEYS, type CleanOpts } from "../types";
+import { BUILTIN_CSS, CLEAN_DEFAULTS, CLEAN_KEYS, type CleanOpts } from "../types";
 
 // ── 规范页开关的几何契约 ──────────────────────────────────────────────────────
 //  这两组断言是**防回退**用的,不是覆盖率:方角开关的滑块曾经用 translate-x
@@ -86,6 +86,8 @@ describe("规范页校勘流水线", () => {
     opts: CleanOpts = cleanOpts,
     setCleanOpts = noop,
     baseline: Record<string, boolean> = {},
+    cssStyle = "default",
+    setCssStyle = noop,
   ) {
     return render(
       <SettingsScreen
@@ -105,6 +107,8 @@ describe("规范页校勘流水线", () => {
         setCleanOpts={setCleanOpts}
         strictVerify={false}
         setStrictVerify={noop}
+        cssStyle={cssStyle}
+        setCssStyle={setCssStyle}
         onInstallPandoc={async () => false}
         onSave={noop}
       />,
@@ -138,5 +142,58 @@ describe("规范页校勘流水线", () => {
     expect(setCleanOpts).toHaveBeenCalledTimes(1);
     // 拨回的是**基线**(config.yaml 的口径),不是硬编码的出厂默认值
     expect(setCleanOpts.mock.calls[0][0]).toEqual({ ...CLEAN_DEFAULTS, ...baseline });
+  });
+});
+
+describe("规范页 EPUB 样式", () => {
+  const cleanOpts: CleanOpts = { ...CLEAN_DEFAULTS };
+  const noop = () => {};
+
+  function renderSettings(cssStyle = "default", setCssStyle = noop) {
+    return render(
+      <SettingsScreen
+        lang="zh"
+        setLang={noop}
+        darkMode={false}
+        setDarkMode={noop}
+        backendPref="auto"
+        setBackendPref={noop}
+        outputDir="output"
+        setOutputDir={noop}
+        cliPath=""
+        setCliPath={noop}
+        env={null}
+        cleanOpts={cleanOpts}
+        cleanBaseline={{}}
+        setCleanOpts={noop}
+        strictVerify={false}
+        setStrictVerify={noop}
+        cssStyle={cssStyle}
+        setCssStyle={setCssStyle}
+        onInstallPandoc={async () => false}
+        onSave={noop}
+      />,
+    );
+  }
+
+  it("内置样式各一行 + 自定义一项,点内置项上报它的名字(与引擎 BUILTIN_STYLES 同序)", () => {
+    const setCssStyle = vi.fn();
+    renderSettings("default", setCssStyle);
+    const group = screen.getByRole("radiogroup", { name: "EPUB 样式" });
+    const rows = group.querySelectorAll("[role='radio']");
+    expect(rows.length).toBe(BUILTIN_CSS.length + 1);
+    expect(rows[0].getAttribute("aria-checked"), "默认项选中").toBe("true");
+    // 第二项 = novel(「小说」):点它上报的必须是引擎认识的名字,不是界面文案
+    (rows[1] as HTMLElement).click();
+    expect(setCssStyle).toHaveBeenCalledWith("novel");
+  });
+
+  it("自定义路径:那一行高亮并显示所选路径;内置项不再选中", () => {
+    renderSettings("D:\\样式\\我的.css");
+    const group = screen.getByRole("radiogroup", { name: "EPUB 样式" });
+    const rows = group.querySelectorAll("[role='radio']");
+    expect(rows[0].getAttribute("aria-checked")).toBe("false");
+    expect(rows[rows.length - 1].getAttribute("aria-checked")).toBe("true");
+    expect(group.textContent).toContain("D:\\样式\\我的.css");
   });
 });

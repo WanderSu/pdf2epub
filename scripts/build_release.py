@@ -40,6 +40,8 @@ TAURI_RELEASE = DESKTOP / "src-tauri" / "target" / "release"
 
 #: 发布包内需要带上桌面的运行时配置(与源码 config/ 同源)
 CONFIG_FILES = ("config.yaml", "book.css")
+#: config/ 下随之整目录复制的子目录(内置 EPUB 样式:--css novel/academic/modern 靠它)
+CONFIG_DIRS = ("styles",)
 
 CLI_EXE_NAME = "cli.exe"
 CLI_DIR_NAME = "cli"
@@ -148,6 +150,11 @@ def stage(version: str, skip_build: bool, cli_dir: Path | None = None) -> Path:
         if not src.exists():
             raise SystemExit(f"缺少配置文件: {src}")
         shutil.copy2(src, cfg_dir / name)
+    for name in CONFIG_DIRS:
+        src = PROJECT_ROOT / "config" / name
+        if not src.is_dir():
+            raise SystemExit(f"缺少配置目录: {src}")
+        shutil.copytree(src, cfg_dir / name)
 
     readme = PROJECT_ROOT / "README.md"
     if readme.exists():

@@ -1,0 +1,299 @@
+/* ============================================================
+   modern.css — 现代屏幕阅读模板（EPUB 3）
+   适配：微信读书 / Apple Books / Kindle / KOReader / Calibre /
+        Readium / Thorium / 掌阅
+   原则：
+   - 字号一律相对（em），交出字号控制权给阅读器
+   - 不写死文字色/背景色；线、底纹用中性半透明灰
+     rgba(127,127,127,α)，浅色和夜间模式下都可见
+   - 全程无衬线、左对齐、不缩进，靠行高与段距呼吸
+   - 不用 @page / 定位 / vh / var() 等兼容性差的写法
+   ============================================================ */
+
+
+/* ---------- 1. 基础 ---------- */
+
+html { margin: 0; padding: 0; }
+
+body {
+  margin: 0.9em 1.1em;
+  padding: 0;
+
+  /* 屏幕阅读优先：西文与中日韩全部走无衬线，最后 sans-serif 兜底 */
+  font-family:
+    "Segoe UI", "Helvetica Neue", Arial,
+    "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei",
+    "Noto Sans CJK SC", "Noto Sans CJK TC",
+    "Noto Sans CJK JP", "Noto Sans CJK KR",
+    "Source Han Sans SC", "Source Han Sans TC",
+    "WenQuanYi Micro Hei",
+    sans-serif;
+
+  font-size: 1em;
+  line-height: 1.75;
+
+  overflow-wrap: break-word;
+  word-wrap: break-word;
+}
+
+
+/* ---------- 2. 正文段落 ---------- */
+
+p {
+  margin: 0 0 0.75em;
+  padding: 0;
+
+  text-align: left;
+
+  text-indent: 0;
+
+  orphans: 2;
+  widows: 2;
+}
+
+blockquote + p,
+table + p,
+pre + p {
+  text-indent: 0;
+}
+
+
+/* ---------- 3. 标题 ---------- */
+
+h1, h2, h3, h4, h5, h6 {
+  margin-right: 0;
+  margin-left: 0;
+
+  font-family:
+    "Segoe UI", "Helvetica Neue", Arial,
+    "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei",
+    "Noto Sans CJK SC", "Source Han Sans SC",
+    sans-serif;
+
+  font-weight: 600;
+  line-height: 1.35;
+  text-align: left;
+  text-indent: 0;
+
+  page-break-after: avoid;
+  orphans: 3;
+  widows: 3;
+}
+
+h1 {
+  margin-top: 2.2em;
+  margin-bottom: 1em;
+  font-size: 1.6em;
+  letter-spacing: 0.01em;
+}
+
+h2 {
+  margin-top: 1.8em;
+  margin-bottom: 0.7em;
+  font-size: 1.3em;
+}
+
+h3 {
+  margin-top: 1.5em;
+  margin-bottom: 0.55em;
+  font-size: 1.12em;
+}
+
+h4 { margin: 1.3em 0 0.45em; font-size: 1.02em; }
+h5 { margin: 1.2em 0 0.4em; font-size: 0.98em; }
+h6 { margin: 1.1em 0 0.35em; font-size: 0.92em; }
+
+
+/* ---------- 4. 图片与图注 ---------- */
+
+img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: 1.3em auto;
+  border: 0;
+}
+
+svg, image { max-width: 100%; }
+
+figure {
+  max-width: 100%;
+  margin: 1.4em 0;
+  text-align: center;
+  page-break-inside: avoid;
+}
+
+figure img { margin: 0 auto; }
+
+figcaption {
+  margin-top: 0.55em;
+  font-size: 0.84em;
+  line-height: 1.5;
+  text-align: center;
+  text-indent: 0;
+}
+
+figcaption p { text-indent: 0; }
+
+
+/* ---------- 5. 表格：横向细线的轻量表 ---------- */
+
+table {
+  width: 100%;
+  margin: 1.2em 0;
+  border-collapse: collapse;
+  border-spacing: 0;
+  font-size: 0.9em;
+  line-height: 1.55;
+  page-break-inside: avoid;
+  overflow-wrap: break-word;
+  word-wrap: break-word;
+}
+
+th, td {
+  padding: 0.45em 0.5em;
+  border: 0;
+  border-bottom: 1px solid rgba(127, 127, 127, 0.3);
+  vertical-align: top;
+  text-align: left;
+  overflow-wrap: break-word;
+  word-wrap: break-word;
+}
+
+thead th {
+  font-weight: 600;
+  border-bottom: 1.5px solid rgba(127, 127, 127, 0.55);
+}
+
+td p, th p, dd p { text-indent: 0; }
+
+caption {
+  margin: 0.2em 0 0.6em;
+  font-size: 0.86em;
+  line-height: 1.5;
+  text-align: left;
+  text-indent: 0;
+}
+
+dt { margin-top: 0.7em; font-weight: 600; }
+dd { margin: 0.2em 0 0.5em 1.6em; }
+
+
+/* ---------- 6. 脚注 ---------- */
+
+a.footnote-ref {
+  font-size: 0.78em;
+  line-height: 0;
+  vertical-align: super;
+  text-decoration: none;
+}
+
+sup, sub { font-size: 0.75em; line-height: 0; }
+sup { vertical-align: super; }
+sub { vertical-align: sub; }
+
+.footnotes {
+  margin-top: 2.2em;
+  padding-top: 0.7em;
+  border-top: 1px solid rgba(127, 127, 127, 0.45);
+  font-size: 0.84em;
+  line-height: 1.6;
+  page-break-before: avoid;
+}
+
+.footnotes ol { margin: 0.5em 0 0; padding-left: 1.5em; }
+.footnotes li { margin-bottom: 0.4em; }
+.footnotes p { text-indent: 0; }
+
+.footnotes aside,
+aside[epub|type~="footnote"] {
+  margin: 0 0 0.55em;
+  padding-left: 0.75em;
+  border-left: 2px solid rgba(127, 127, 127, 0.35);
+}
+
+aside[epub|type~="footnote"] p { margin: 0 0 0.3em; text-indent: 0; }
+aside[epub|type~="footnote"] p:last-child { margin-bottom: 0; }
+
+.footnotes > hr { display: none; }
+
+a.footnote-back {
+  margin-left: 0.3em;
+  font-size: 0.92em;
+  text-decoration: none;
+}
+
+
+/* ---------- 7. 目录（EPUB3 nav） ---------- */
+
+nav ol        { list-style-type: none; padding-left: 1.2em; }
+ol.toc        { list-style-type: none; padding-left: 1.4em; }
+ol.toc ol.toc { margin: 0.15em 0 0; padding-left: 1.3em; list-style-type: none; }
+ol.toc > li   { margin-bottom: 0.3em; }
+
+
+/* ---------- 8. 引用 / 列表 / 链接 / 代码 ---------- */
+
+blockquote {
+  margin: 0.9em 0;
+  padding: 0.1em 0 0.1em 0.9em;
+  border-left: 2px solid rgba(127, 127, 127, 0.35);
+  font-size: 0.96em;
+  page-break-inside: avoid;
+}
+blockquote p { margin-bottom: 0.4em; text-indent: 0; }
+blockquote p:last-child { margin-bottom: 0; }
+
+ul, ol { margin: 0.6em 0; padding-left: 1.8em; line-height: 1.7; }
+li     { margin-bottom: 0.25em; }
+li p   { text-indent: 0; }
+
+a {
+  text-decoration: underline;
+  overflow-wrap: break-word;
+  word-wrap: break-word;
+}
+
+strong, b { font-weight: 600; }
+em, i     { font-style: italic; }
+
+code {
+  font-family: "Cascadia Mono", Consolas, "Liberation Mono", "Courier New", monospace;
+  font-size: 0.9em;
+}
+
+pre {
+  margin: 1.1em 0;
+  padding: 0.7em 0.9em;
+  font-family: "Cascadia Mono", Consolas, "Liberation Mono", "Courier New", monospace;
+  font-size: 0.84em;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  word-wrap: break-word;
+  background: rgba(127, 127, 127, 0.12);
+  border: 1px solid rgba(127, 127, 127, 0.3);
+  page-break-inside: avoid;
+}
+pre code { padding: 0; margin: 0; background: transparent; border: 0; font-size: 1em; }
+
+hr {
+  margin: 1.5em auto;
+  width: 32%;
+  border: 0;
+  border-top: 1px solid rgba(127, 127, 127, 0.45);
+}
+
+
+/* ---------- 9. 分页控制 ---------- */
+
+h1, h2, h3, h4, h5, h6,
+figure, table, pre, blockquote {
+  page-break-inside: avoid;
+}
+
+h1, h2, h3, h4, h5, h6 {
+  page-break-after: avoid;
+}
+
+.newpage { page-break-before: always; }

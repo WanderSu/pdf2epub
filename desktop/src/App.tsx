@@ -106,6 +106,10 @@ export default function App({ initial = { file: {}, baseline: {} } }: { initial?
   //  三层取值:内置默认 → config.yaml 的 clean: 段 → 用户改过的键
   const [cleanOpts, setCleanOpts] = useState<CleanOpts>(() => mergeCleanOpts(baseline, file.clean ?? {}));
   const [strictVerify, setStrictVerify] = useState<boolean>(file.strict ?? false);
+  //  EPUB 样式:内置名(默认 default = 随包 book.css)或自定义 .css 的绝对路径。
+  //  没写过(null/空)按 default 处理;保存时 default 写回 null —— 让「用户没意见」
+  //  能跟着 config.yaml / 随包样式走,而不是把「默认」写死成一种样式。
+  const [cssStyle, setCssStyle] = useState<string>(() => (file.css && file.css.trim() ? file.css : "default"));
   const [aiSettings, setAiSettings] = useState<AiSettings>(file.ai ?? { provider: "OpenAI", api_url: "https://api.openai.com/v1", model: "gpt-4.1-mini" });
   const canceled = useRef<Set<string>>(new Set());
   // 队列最新快照:转换结束回写书库元数据时取用(不依赖 setState 的异步性)
@@ -465,6 +469,7 @@ export default function App({ initial = { file: {}, baseline: {} } }: { initial?
         strict: strictVerify,
         force,
         noResume,
+        css: cssStyle === "default" ? null : cssStyle,
       });
       if (canceled.current.has(f.id)) return;
       // 引擎终态 → 队列状态(completed / skipped / failed,三者互不冒充)
@@ -510,7 +515,7 @@ export default function App({ initial = { file: {}, baseline: {} } }: { initial?
         error: String(err),
       } : x));
     }
-  }, [outputDir, backendPref, cliPath, cleanDisable, cleanEnable, strictVerify]);
+  }, [outputDir, backendPref, cliPath, cleanDisable, cleanEnable, strictVerify, cssStyle]);
 
   const rememberRecent = useCallback((paths: string[]) => {
     setRecent(prev => {
@@ -913,6 +918,7 @@ export default function App({ initial = { file: {}, baseline: {} } }: { initial?
       clean: diffCleanOpts(cleanOpts, baseline),
       strict: strictVerify,
       ai: aiSettings,
+      css: cssStyle === "default" ? null : cssStyle,
     });
     try {
       await invoke("set_cli_path", { path: cliPath || null });
@@ -923,7 +929,7 @@ export default function App({ initial = { file: {}, baseline: {} } }: { initial?
     // 生效是在**下一次**转换,所以「保存了」这件事在当前屏没有任何视觉变化 ——
     // 不播报的话,用户会反复点保存确认到底写没写进去
     notify(t.toast.saved, "ok");
-  }, [backendPref, outputDir, cliPath, cleanOpts, strictVerify, aiSettings, baseline, persist, notify, t]);
+  }, [backendPref, outputDir, cliPath, cleanOpts, strictVerify, aiSettings, cssStyle, baseline, persist, notify, t]);
 
   // ── 书库数据:library.json(含转换时回写的类型/后端/页数)+ 本会话兜底 ──
   //  memo:转换期间每行日志都会触发 App 重渲染,这里不必跟着重算
@@ -1209,6 +1215,8 @@ export default function App({ initial = { file: {}, baseline: {} } }: { initial?
             setStrictVerify={handleStrict}
             aiSettings={aiSettings}
             setAiSettings={setAiSettings}
+            cssStyle={cssStyle}
+            setCssStyle={setCssStyle}
             onInstallPandoc={() => downloadPandoc()}
             onSave={() => void saveSettings()}
           />

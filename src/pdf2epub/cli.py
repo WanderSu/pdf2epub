@@ -19,7 +19,7 @@ from pdf2epub.batch import process_batch, setup_logging
 from pdf2epub.clean.options import CLEAN_KEYS, normalize_clean_keys, resolve_options
 from pdf2epub.convert import load_config
 from pdf2epub.detector.pdf_detector import PDFDetector
-from pdf2epub.paths import config_file
+from pdf2epub.paths import book_css, config_file, resolve_css
 import pdf2epub.events as events
 
 def build_parser() -> argparse.ArgumentParser:
@@ -47,6 +47,9 @@ def build_parser() -> argparse.ArgumentParser:
                         "致命校验错误(结构破损/内容丢失)在任何模式下都判失败")
     p.add_argument("--lang", default=None,
                    help="EPUB 语言(如 zh-CN/en/ja/ko);默认按正文脚本自动检测")
+    p.add_argument("--css", default=None,
+                   help="EPUB 样式:内置名(default/novel/academic/modern)或自定义 .css 文件路径;"
+                        "默认 config/book.css")
     p.add_argument("--jsonevents", "--json-events", dest="json_events", action="store_true",
                    help="把阶段事件以 JSON Lines 写到 stdout(人类日志改走 stderr),供桌面端消费")
     p.add_argument("--dry-run", action="store_true",
@@ -113,6 +116,18 @@ def main(argv: list[str] | None = None) -> int:
     if args.no_resume:
         for name in ("mineru", "paddleocr"):
             config.setdefault(name, {})["resume"] = False
+
+    # 样式:CLI --css > config `css:` > 默认 book.css。写错要在这里就失败 ——
+    # 等转换阶段才发现的话,第一本书的云端 OCR 额度已经花掉了。
+    try:
+        css_file = resolve_css(args.css or config.get("css"))
+    except FileNotFoundError as e:
+        print(f"参数错误: {e}", file=sys.stderr)
+        events.emit("error", code="config_error", message=f"参数错误: {e}")
+        return 2
+    if css_file != book_css() and not args.json:
+        # --dry-run --json 的 stdout 只有 JSON,多一行提示就把解析弄崩了
+        print(f"[style] EPUB 样式: {css_file.name}")
 
     disabled = [k for k in CLEAN_KEYS if not getattr(clean_options, k)]
     if args.clean_disable and disabled:
@@ -196,6 +211,7 @@ def main(argv: list[str] | None = None) -> int:
         clean_options=clean_options,
         strict=args.strict,
         lang=args.lang,
+        css=css_file,
     )
     if not results:
         # 没有可处理的文件(路径不存在 / 扩展名不支持)→ 也是「输入错误」,

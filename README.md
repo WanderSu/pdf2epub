@@ -758,6 +758,7 @@ ebook-converter <file-or-dir>... [-o output-dir] [options]
 | `--clean-enable LIST` | Turn cleanup rules back on, overriding a `false` written in `config.yaml`. When a key appears in both lists, `--clean-disable` wins |
 | `--strict` | Strict mode: content-comparison warnings also fail the file (default is warn only). Fatal check errors fail the file in any mode |
 | `--lang LANG` | EPUB language (`zh-CN`, `en`, `ja`, ...); detected from the text by default |
+| `--css NAME\|PATH` | EPUB stylesheet: a built-in name (`default`, `novel`, `academic`, `modern`) or a path to your own `.css`; defaults to `config/book.css`. The desktop app exposes the same choice under Settings → EPUB stylesheet |
 | `--dry-run` | Preflight only, no files are written |
 | `--json` | With `--dry-run`, print the preflight result as JSON |
 | `--json-events` | Emit stage events as JSON Lines (used by the desktop app) |
