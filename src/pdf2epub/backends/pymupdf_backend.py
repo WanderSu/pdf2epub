@@ -20,8 +20,10 @@
 from __future__ import annotations
 
 import re
+import statistics
 from pathlib import Path
 
+import pymupdf
 import pymupdf4llm
 
 from pdf2epub.detector.columns import multi_column_pages
@@ -39,6 +41,81 @@ _BLOCK_SPLIT_RE = re.compile(r"\n[ \t]*\n")
 _IMAGE_LINE_RE = re.compile(r"^!\[[^\]]*\]\((?P<ref>[^)]+)\)[ \t]*$")
 #: 独占一段的 Markdown 标题行(证据里只存文字,见模块文档)
 _HEADING_LINE_RE = re.compile(r"^(?P<hashes>#{1,6})[ \t]+(?P<text>.*\S)[ \t]*$")
+_SUB_SUP_TAG_RE = re.compile(r"</?(?:sub|sup)\b[^>]*>", re.I)
+
+
+def _restore_sub_superscript(md: str, pdf_path: Path) -> str:
+    """用 PDF 的字号与基线修正 PyMuPDF4LLM 错位的上下标标签。
+
+    PyMuPDF4LLM 会把一部分「小字号 + 基线偏移」的真实上下标错误地包到其后的
+    正文中，例如 ``H2<sup>O</sup>``。这里不猜测文本内容，而是只依照同一页的
+    原始 span：小字号 span 位于正文基线下方为 ``sub``，上方为 ``sup``。
+    """
+    if "<sup" not in md and "<sub" not in md:
+        return md
+
+    # 这些标签均由当前提取器产生；先移除错误标记，再从 PDF 的版面事实重建。
+    repaired = _SUB_SUP_TAG_RE.sub("", md)
+    with pymupdf.open(pdf_path) as doc:
+        for page in doc:
+            for block in page.get_text("dict").get("blocks", []):
+                if block.get("type") != 0:
+                    continue
+                # 基线上下错开的 span 会被 PyMuPDF 拆进相邻的 ``line``；按垂直
+                # 包围盒重组成视觉行，不能直接相信 ``line`` 的边界。
+                visual_lines: list[tuple[float, float, list[dict]]] = []
+                for line in block.get("lines", []):
+                    bbox = line.get("bbox", (0, 0, 0, 0))
+                    line_spans = [span for span in line.get("spans", []) if span.get("text")]
+                    if not line_spans:
+                        continue
+                    for index, (top, bottom, grouped) in enumerate(visual_lines):
+                        if float(bbox[1]) <= bottom and float(bbox[3]) >= top:
+                            grouped.extend(line_spans)
+                            visual_lines[index] = (min(top, float(bbox[1])),
+                                                   max(bottom, float(bbox[3])), grouped)
+                            break
+                    else:
+                        visual_lines.append((float(bbox[1]), float(bbox[3]), line_spans))
+                for _top, _bottom, spans in visual_lines:
+                    spans.sort(key=lambda span: float(span["origin"][0]))
+                    if len(spans) < 2:
+                        continue
+                    base_size = max(float(span["size"]) for span in spans)
+                    small = [span for span in spans
+                             if float(span["size"]) < base_size * 0.85]
+                    if not small:
+                        continue
+                    base_origins = [float(span["origin"][1]) for span in spans
+                                    if float(span["size"]) >= base_size * 0.95]
+                    if not base_origins:
+                        continue
+                    baseline = statistics.median(base_origins)
+                    parts: list[str] = []
+                    has_positioned_small = False
+                    for span in spans:
+                        text = str(span["text"])
+                        size = float(span["size"])
+                        offset = float(span["origin"][1]) - baseline
+                        if size < base_size * 0.85 and offset > 1.0:
+                            parts.append(f"<sub>{text}</sub>")
+                            has_positioned_small = True
+                        elif size < base_size * 0.85 and offset < -1.0:
+                            parts.append(f"<sup>{text}</sup>")
+                            has_positioned_small = True
+                        else:
+                            parts.append(text)
+                    if not has_positioned_small:
+                        continue
+
+                    plain = "".join(str(span["text"]) for span in spans)
+                    # 提取器可能在字符间插入换行或空格，故以可见字符逐个匹配。
+                    visible = "".join(plain.split())
+                    pattern = r"[ \t\r\n]*".join(re.escape(char) for char in visible)
+                    match = re.search(pattern, repaired)
+                    if match:
+                        repaired = repaired[:match.start()] + "".join(parts) + repaired[match.end():]
+    return repaired
 
 
 def page_evidence(md: str, page_idx: int) -> list[dict]:
@@ -150,7 +227,7 @@ class PyMuPDFBackend(Backend):
         for i, chunk in enumerate(chunks):
             meta = chunk.get("metadata") or {}
             page_no = int(meta.get("page_number") or i + 1)     # 1-indexed
-            text = chunk.get("text") or ""
+            text = _restore_sub_superscript(chunk.get("text") or "", pdf_path)
             results.append(PageResult(
                 pages=(page_no,),
                 source="text",
@@ -206,7 +283,7 @@ class PyMuPDFBackend(Backend):
         for i, chunk in enumerate(chunks):
             meta = chunk.get("metadata") or {}
             page_no = int(meta.get("page_number") or i + 1)
-            text = chunk.get("text") or ""
+            text = _restore_sub_superscript(chunk.get("text") or "", pdf_path)
             results.append(PageResult(
                 pages=(page_no,),
                 source="text",
