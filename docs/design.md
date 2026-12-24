@@ -94,7 +94,7 @@ Windows 下的 PDF → EPUB 转换工具：把电子版 PDF、扫描版 PDF 与�
 
 ## 6. EPUB 产物
 
-统一 Pandoc（`--toc --toc-depth=N --split-level=1 --css config/book.css --mathml`）。`--toc-depth` 按正文实际最深标题级别算（clamp 2..4）；`--split-level=1` **显式传**——一章一个 XHTML 是「脚注落在本章末尾」的前提（Pandoc 只把注释写进它所在的文件），而默认值会随版本或被用户配置改掉，这本书的目录与注释位置不能靠别人的默认值担保。CSS 由项目自维护（`config/book.css`），目标：中文正文舒适、标题层级清晰、图片与公式自适应阅读器宽度、脚注与表格正常、常见阅读器兼容。CSS 只负责显示，不能掩盖内容问题。
+统一 Pandoc（`--toc --toc-depth=N --split-level=1 --css config/book.css --mathml`）。`--toc-depth` 按正文实际最深标题级别算（clamp 2..4）；`--split-level=1` **显式传**——一章一个 XHTML 是「脚注落在本章末尾」的前提（Pandoc 只把注释写进它所在的文件），而默认值会随版本或被用户配置改掉，这本书的目录与注释位置不能靠别人的默认值担保。CSS 由项目自维护：默认是 `config/book.css`（精装书样式），另有 `config/styles/{novel,academic,modern}.css` 三份内置样式；CLI `--css`（内置名或自定义 `.css` 路径）与桌面端「EPUB 样式」共用这条解析（`paths.resolve_css`），选错的样式名在转换开始前就报参数错误，不静默回退。目标：中文正文舒适、标题层级清晰、图片与公式自适应阅读器宽度、脚注与表格正常、常见阅读器兼容。CSS 只负责显示，不能掩盖内容问题。
 
 生成前会把给 Pandoc 的 Markdown **副本**归一化（`book.md` 本身不动，它是内容对照的源）：`\tag{n}` → MathML 里可见的编号；原始 HTML 空元素写成自包含（`<br>` → `<br />`，XHTML 不认省略斜杠的写法，见 §7）。
 
@@ -208,7 +208,7 @@ src/
     lang_detect.py  # dc:language 检测
     cli.py          # ebook-converter 入口
     paths.py        # 路径与凭证
-config/           # config.yaml + book.css
+config/           # config.yaml + book.css + styles/(内置 EPUB 样式)
 desktop/          # Tauri 2 壳（React + Tailwind）
 samples/          # 测试样本（入库：现场生成的 PDF 与真实书籍小样本）
 tests/            # pytest（多数样本现场生成；test_epub_realbook.py 跑 samples/ 下的真实书）
