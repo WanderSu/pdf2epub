@@ -5,7 +5,7 @@ import { T, CLEAN_GROUPS, type Lang } from "../i18n";
 import { mergeCleanOpts } from "../format";
 import { Rule, Switch, Segment, RadioRow, ChapterHead, ToggleSwitch } from "../primitives";
 import {
-  CLEAN_KEYS, type AiSettings, type BackendPref, type CleanKey, type CleanOpts, type EnvState,
+  BUILTIN_CSS, CLEAN_KEYS, type AiSettings, type BackendPref, type CleanKey, type CleanOpts, type EnvState,
 } from "../types";
 
 // ── SETTINGS SCREEN(规范页)───────────────────────────────────────────────────
@@ -18,6 +18,12 @@ export interface SettingsSnapshot {
   cleanOpts: CleanOpts;
   strictVerify: boolean;
   aiSettings: AiSettings;
+  cssStyle: string;
+}
+
+/** 内置样式名(其余一律视为自定义 .css 路径)。 */
+function isBuiltinCss(value: string): boolean {
+  return (BUILTIN_CSS as readonly string[]).includes(value);
 }
 
 /* 以下三个组件必须是模块级定义:定义在 SettingsScreen 内部会在每次渲染时产生
@@ -111,7 +117,7 @@ function TokenRow({ lang, label, configured, pending, value, onChange, onClear }
 export function SettingsScreen({
   lang, setLang, darkMode, setDarkMode, backendPref, setBackendPref,
   outputDir, setOutputDir, cliPath, setCliPath, env,
-  cleanOpts, cleanBaseline, setCleanOpts, strictVerify, setStrictVerify, aiSettings = { provider: "OpenAI", api_url: "https://api.openai.com/v1", model: "gpt-4.1-mini" }, setAiSettings = () => {}, onInstallPandoc, onSave,
+  cleanOpts, cleanBaseline, setCleanOpts, strictVerify, setStrictVerify, aiSettings = { provider: "OpenAI", api_url: "https://api.openai.com/v1", model: "gpt-4.1-mini" }, setAiSettings = () => {}, cssStyle, setCssStyle, onInstallPandoc, onSave,
 }: {
   lang: Lang;
   setLang: (l: Lang) => void;
@@ -131,6 +137,9 @@ export function SettingsScreen({
   strictVerify: boolean;
   aiSettings?: AiSettings;
   setAiSettings?: (v: AiSettings) => void;
+  /** EPUB 样式:内置名(default/novel/academic/modern)或自定义 .css 的绝对路径 */
+  cssStyle: string;
+  setCssStyle: (v: string) => void;
   /** pandoc 缺失时的一键下载(进度 overlay 由 App 渲染);成功返回 true */
   onInstallPandoc: () => Promise<boolean>;
   setStrictVerify: (v: boolean) => void;
@@ -152,11 +161,11 @@ export function SettingsScreen({
   const [savedFlash, setSavedFlash] = useState(false);
 
   const snapRef = useRef<SettingsSnapshot>({
-    backendPref, outputDir, cliPath, cleanOpts: { ...cleanOpts }, strictVerify, aiSettings: { ...aiSettings },
+    backendPref, outputDir, cliPath, cleanOpts: { ...cleanOpts }, strictVerify, aiSettings: { ...aiSettings }, cssStyle,
   });
   const snap = snapRef.current;
   const snapshot = (): SettingsSnapshot => ({
-    backendPref, outputDir, cliPath, cleanOpts: { ...cleanOpts }, strictVerify, aiSettings: { ...aiSettings },
+    backendPref, outputDir, cliPath, cleanOpts: { ...cleanOpts }, strictVerify, aiSettings: { ...aiSettings }, cssStyle,
   });
   // 差异数:把开关拨回去就归零(不再是「操作次数」)
   const dirty =
@@ -164,6 +173,7 @@ export function SettingsScreen({
     (outputDir !== snap.outputDir ? 1 : 0) +
     (cliPath !== snap.cliPath ? 1 : 0) +
     (strictVerify !== snap.strictVerify ? 1 : 0) +
+    (cssStyle !== snap.cssStyle ? 1 : 0) +
     (JSON.stringify(aiSettings) !== JSON.stringify(snap.aiSettings) ? 1 : 0) +
     CLEAN_KEYS.reduce((n, k) => n + (cleanOpts[k] !== snap.cleanOpts[k] ? 1 : 0), 0);
   // 凭证是「写入式」字段:已输入但未保存也必须计入未保存,
@@ -182,6 +192,7 @@ export function SettingsScreen({
     setCleanOpts({ ...snap.cleanOpts });
     setStrictVerify(snap.strictVerify);
     setAiSettings({ ...snap.aiSettings });
+    setCssStyle(snap.cssStyle);
     setMinerUToken("");
     setPaddleToken("");
     setAiToken("");
@@ -255,6 +266,13 @@ export function SettingsScreen({
     const sel = await open({ directory: true });
     if (sel) setOutputDir(String(sel));
   };
+
+  /** 自定义 CSS:选完立刻生效为当前选择(取消对话框则不动原值)。 */
+  const browseCss = async () => {
+    const sel = await open({ filters: [{ name: "CSS", extensions: ["css"] }] });
+    if (sel) setCssStyle(String(sel));
+  };
+  const customCss = !isBuiltinCss(cssStyle);
 
   const copyInstall = async () => {
     try {
@@ -519,6 +537,32 @@ export function SettingsScreen({
               description={t.epubValidationDesc}
               lang={lang}
             />
+          </div>
+          <div className="py-3 border-b border-[var(--border)]">
+            <div className={`text-[13px] text-[var(--muted-foreground)] mb-2 ${lang === "zh" ? "cjk" : ""}`}>{t.cssLabel}</div>
+            <div role="radiogroup" aria-label={t.cssLabel}>
+              {t.cssStyles.map(([label, desc], i) => {
+                const value = BUILTIN_CSS[i];
+                return (
+                  <RadioRow
+                    key={value}
+                    label={label}
+                    desc={desc}
+                    active={cssStyle === value}
+                    onClick={() => setCssStyle(value)}
+                    lang={lang}
+                  />
+                );
+              })}
+              <RadioRow
+                label={t.cssCustom}
+                desc={customCss ? cssStyle : t.cssCustomNone}
+                active={customCss}
+                onClick={() => void browseCss()}
+                lang={lang}
+              />
+            </div>
+            <p className={`text-[10px] leading-relaxed text-[var(--muted-foreground)] mt-2 ${lang === "zh" ? "cjk" : "font-mono"}`}>{t.cssDesc}</p>
           </div>
           <div className="py-3 border-b border-[var(--border)]">
             <div className={`text-[13px] text-[var(--muted-foreground)] mb-2 ${lang === "zh" ? "cjk" : ""}`}>{t.themeLabel}</div>

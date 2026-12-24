@@ -245,6 +245,11 @@ export interface SettingsFile {
   cli_path?: string;
   clean?: Record<string, boolean>;
   strict?: boolean;
+  /**
+   * EPUB 样式:内置名(default / novel / academic / modern)或自定义 .css 的绝对路径。
+   * null / 缺省 = 没改过 → 引擎用随包的 config/book.css(或在 config.yaml 里配的 css)。
+   */
+  css?: string | null;
   recent?: RecentEntry[];
   ai?: AiSettings;
 }
@@ -486,6 +491,12 @@ export const LEGACY_KEYS = {
   strict: "pdf2epub.strict",
   recent: "pdf2epub.recent",
 } as const;
+
+/**
+ * 内置 EPUB 样式的取值与顺序:必须与引擎 `paths.BUILTIN_STYLES` 一致
+ * (显示文案在 i18n 的 settings.cssStyles,按同一顺序排列)。
+ */
+export const BUILTIN_CSS = ["default", "novel", "academic", "modern"] as const;
 
 //: 清理项开关顺序必须与 CLI 的 cleaner.CLEAN_KEYS 一致
 export const CLEAN_KEYS = [
