@@ -1,7 +1,7 @@
 """结构化脚注 → Pandoc footnote 重建(最小语义层)。
 
 **解决什么**:OCR 的结构化结果里有脚注文本(`page_footnote` 块,带 `page_idx`/`bbox`),
-正文里有引用标记(`①`/`②`……)。两者建立**可验证的对应关系**之后,才能生成真正的
+正文里有引用标记(`①`/`②`……或 `[1]`/`[2]` )。两者建立**可验证的对应关系**之后,才能生成真正的
 Pandoc footnote(`正文[^1]` + `[^1]: 注释`),再由 pandoc 写成 EPUB 原生、可点击、
 可返回的 footnote;而不是把注释当普通文本堆在页脚。
 
@@ -26,19 +26,26 @@ LOW(证据不足、有多个候选、数量不等且找不到唯一候选)一律
 from __future__ import annotations
 
 import re
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
-from typing import Iterable, Sequence
 
 #: 圈码序号(中文书籍正文引用与页脚注释最常用的标记)
 CIRCLED_DIGITS = "①②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑮⑯⑰⑱⑲⑳"
 
-#: 正文引用 marker:裸圈码,或 OCR 把它包成行内公式的形式(PaddleOCR 会输出 `$ ^{①} $`)
-REF_RE = re.compile(rf"[{CIRCLED_DIGITS}]|\$\s*\^\{{[{CIRCLED_DIGITS}]\}}\s*\$")
-#: 从匹配文本里取出那个圈码
-_CIRCLED_IN_RE = re.compile(rf"[{CIRCLED_DIGITS}]")
+#: 方括号数字只接受单一正整数。``[2,3]`` 是引用列表而非单条脚注标记，不能猜测
+#: 它要关联哪一条注释。
+BRACKET_NUMBER = r"\[(?:[1-9]\d*)\]"
+MARKER_RE = rf"(?:[{CIRCLED_DIGITS}]|{BRACKET_NUMBER})"
+#: 正文引用 marker:裸 marker、PaddleOCR 的数学上标，或本地 PDF 路径留下的 HTML 上标。
+REF_RE = re.compile(
+    rf"<sup>\s*{MARKER_RE}\s*</sup>|\$\s*\^\{{{MARKER_RE}\}}\s*\$|{MARKER_RE}",
+    re.I,
+)
+#: 从匹配文本里取出 marker。
+_MARKER_IN_RE = re.compile(MARKER_RE)
 
 #: 脚注块里 marker 之后的分隔符(要去掉,定义里不该再带一遍 marker)
-MARKER_SEP_RE = re.compile(rf"^\s*[{CIRCLED_DIGITS}]+\s*[、.．,，:：]?\s*")
+MARKER_SEP_RE = re.compile(rf"^\s*{MARKER_RE}\s*[、.．,，:：]?\s*")
 
 #: 与 Markdown 对齐时用的锚点长度(MinerU 恢复层同一套做法:去空白后取前缀)。
 #: 用 24 字而不是 12:实际书里短锚点会撞上重复短语(页眉、口号、`4` 这种页码块),
@@ -54,7 +61,7 @@ MIN_ANCHOR_CHARS = 8
 MIN_NOTE_TEXT_CHARS = 1
 
 #: 注释行:行首就是圈码(注释自己的标记,不是正文引用)
-NOTE_LINE_RE = re.compile(rf"^\s*[{CIRCLED_DIGITS}]")
+NOTE_LINE_RE = re.compile(rf"^\s*{MARKER_RE}")
 
 #: 结构化结果里代表「页脚脚注」的块类型
 FOOTNOTE_BLOCK_TYPES = ("page_footnote",)
@@ -164,8 +171,8 @@ def structured_footnotes(blocks: Iterable[dict], *, source: str = "structured"
         text = _block_text(block)
         if not text:
             continue
-        found = _CIRCLED_IN_RE.search(text)
-        if not found:                    # 没有圈码 marker 的注释(如 `* Corresponding author`)
+        found = _MARKER_IN_RE.search(text)
+        if not found:                    # 没有可识别 marker 的注释(如 `* Corresponding author`)
             notes.append(StructuredFootnote(marker="", text=text,
                                             page_idx=block.get("page_idx"),
                                             bbox=block.get("bbox"), source=source))
@@ -268,7 +275,7 @@ def scan_refs(md: str, spans: Sequence[tuple[int | None, int]] = ()) -> list[Foo
     refs: list[FootnoteRef] = []
     fence_positions = [m.start() for m in re.finditer(r"^```", md, re.M)]
     for m in REF_RE.finditer(md):
-        marker = _CIRCLED_IN_RE.search(m.group(0))
+        marker = _MARKER_IN_RE.search(m.group(0))
         if marker is None:
             continue
         line_start = md.rfind("\n", 0, m.start()) + 1
@@ -320,10 +327,10 @@ def match_footnotes(refs: Sequence[FootnoteRef], notes: Sequence[StructuredFootn
             continue
         cn = [i for i, r in enumerate(refs) if r.marker == marker]
         if len(cn) == len(group) and cn:
-            pairs = [(refs[i], note) for i, note in zip(cn, group)]
+            pairs = [(refs[i], note) for i, note in zip(cn, group, strict=True)]
             deltas = [_page_delta(note.page_idx, ref.page_idx) for ref, note in pairs]
             if all(d is not None and 0 <= d <= page_tol for d in deltas):
-                for idx, ((ref, note), d) in zip(cn, zip(pairs, deltas)):
+                for idx, ((ref, note), d) in zip(cn, zip(pairs, deltas, strict=True), strict=True):
                     conf = HIGH if d == 0 else MEDIUM
                     stats[conf] += 1
                     used_refs.add(idx)
@@ -543,7 +550,7 @@ def _page_anchors(md: str, blocks: Sequence[dict], notes: Sequence[StructuredFoo
     spans: dict[object, int] = {}
     explicit = explicit_page_spans(md, blocks)
     if explicit:
-        for i, (page, start) in enumerate(explicit):
+        for i, (page, _start) in enumerate(explicit):
             if i + 1 < len(explicit):
                 # 下一页边界前的空行 = 这一页正文的结尾(空行本身占 2 个字符)
                 spans[page] = _paragraph_end(md, max(0, explicit[i + 1][1] - 2))
