@@ -26,7 +26,13 @@ PROJECT_ROOT = SCRIPTS_DIR.parent
 sys.path.insert(0, str(PROJECT_ROOT / "src"))
 
 from pdf2epub.epub.verify import verify_epub   # noqa: E402
-REQUIRED = ("pdf2epub.exe", "cli/cli.exe", "config/config.yaml", "config/book.css")
+from pdf2epub.paths import BUILTIN_STYLES   # noqa: E402
+
+#: 包内必备文件。内置样式除默认 book.css 外都在 config/styles/(--css 靠它)
+REQUIRED = (
+    "pdf2epub.exe", "cli/cli.exe", "config/config.yaml", "config/book.css",
+    *(f"config/styles/{name}.css" for name in BUILTIN_STYLES if name != "default"),
+)
 CSS_MARKER = "\n/* release-check: config 定位标记 */\n"
 
 
