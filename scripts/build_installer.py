@@ -39,8 +39,12 @@ NSIS_URL = ("https://github.com/tauri-apps/binary-releases/releases/download/"
 NSIS_SHA256 = "c7d27f780ddb6cffb4730138cd1591e841f4b7edb155856901cdf5f214394fa1"
 
 #: 安装器里必备的文件(与 check_release.REQUIRED 对齐,外加卸载器由 NSIS 生成)
-REQUIRED = ("pdf2epub.exe", "cli/cli.exe", "config/config.yaml", "config/book.css",
-            "README.md")
+REQUIRED = (
+    "pdf2epub.exe", "cli/cli.exe", "config/config.yaml", "config/book.css",
+    # 内置 EPUB 样式(--css novel/academic/modern 靠它;default 就是 book.css)
+    "config/styles/novel.css", "config/styles/academic.css", "config/styles/modern.css",
+    "README.md",
+)
 
 
 def _sha256(path: Path) -> str:
