@@ -26,16 +26,34 @@ body {
   padding: 0;
 
   /* 西文优先落在 Times 而不是直接落到中文字体:SimSun 之类的拉丁字形偏窄挤,
-     中英混排时很跳。Georgia 用旧式数字(数字高低不一),排在 Times 之后做备份。 */
+     中英混排时很跳。其后按简/繁中、日、韩与符号字体排列:不嵌入字体，阅读器
+     没有某一项时会继续尝试下一项，最后始终由通用 serif 兜底。 */
   font-family:
     "Times New Roman",
     Georgia,
     "Songti SC",
+    "Songti TC",
     "STSong",
+    "PMingLiU",
     "Noto Serif CJK SC",
+    "Noto Serif CJK TC",
+    "Noto Serif CJK JP",
+    "Noto Serif CJK KR",
     "Source Han Serif SC",
+    "Source Han Serif TC",
+    "Source Han Serif JP",
+    "Source Han Serif K",
     "SimSun",
     "NSimSun",
+    "Yu Mincho",
+    "Hiragino Mincho ProN",
+    "Batang",
+    "Malgun Myeong",
+    "Segoe UI Symbol",
+    "Apple Symbols",
+    "Noto Sans Symbols 2",
+    "Noto Sans Math",
+    "Symbola",
     serif;
 
   font-size: 1em;
@@ -103,10 +121,22 @@ h6 {
 
   font-family:
     "Songti SC",
+    "Songti TC",
     "STSong",
+    "PMingLiU",
     "Noto Serif CJK SC",
+    "Noto Serif CJK TC",
+    "Noto Serif CJK JP",
+    "Noto Serif CJK KR",
     "Source Han Serif SC",
+    "Source Han Serif TC",
+    "Source Han Serif JP",
+    "Source Han Serif K",
     "SimSun",
+    "Yu Mincho",
+    "Hiragino Mincho ProN",
+    "Batang",
+    "Malgun Myeong",
     serif;
 
   line-height: 1.4;
