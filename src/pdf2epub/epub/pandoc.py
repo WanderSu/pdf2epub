@@ -163,6 +163,22 @@ def _escaped(match: re.Match) -> str:
     return "\\<" + match.group(0)[1:-1] + "\\>"
 
 
+def _is_passthrough_tag(lowered: str, match: re.Match) -> bool:
+    """这个标签片段会被 pandoc 原样透传吗(白名单 + 属性串良构 + 开闭配对)。
+
+    :func:`escape_pseudo_html` 与 :func:`strip_passthrough_html` 共用这一条判据 ——
+    一处决定「转义成文字」、一处决定「从可见文字里剥掉」,两处必须同源,否则内容
+    校验会拿「源侧按文字算、产物侧按标签算」的两笔账对比。
+    """
+    name = match.group("name").lower()
+    if name not in RAW_HTML_TAGS or not ATTRS_RE.fullmatch(match.group("rest")):
+        return False
+    if match.group("close"):
+        # `</div>` 没有对应的开标签同样不是良构 XML
+        return f"<{name}" in lowered
+    return name in VOID_TAGS or f"</{name}" in lowered
+
+
 def escape_pseudo_html(text: str) -> str:
     r"""把「长得像标签、其实不是 HTML」的尖括号片段转义成正文文字。
 
@@ -179,18 +195,9 @@ def escape_pseudo_html(text: str) -> str:
     lowered = text.lower()
 
     def fix(match: re.Match) -> str:
-        name = match.group("name").lower()
-        rest = match.group("rest")
         if AUTOLINK_RE.fullmatch(match.group(0)):
             return match.group(0)
-        if name not in RAW_HTML_TAGS or not ATTRS_RE.fullmatch(rest):
-            return _escaped(match)
-        if match.group("close"):
-            # `</div>` 没有对应的开标签同样不是良构 XML
-            return match.group(0) if f"<{name}" in lowered else _escaped(match)
-        if name not in VOID_TAGS and f"</{name}" not in lowered:
-            return _escaped(match)
-        return match.group(0)
+        return match.group(0) if _is_passthrough_tag(lowered, match) else _escaped(match)
 
     parts = FENCE_RE.split(text)
     # 奇数下标是围栏代码块;每段再按行内代码/数学切开,只改「光裸的正文」
@@ -201,6 +208,34 @@ def escape_pseudo_html(text: str) -> str:
             out.append(m.group(0))
             pos = m.end()
         out.append(TAG_LIKE_RE.sub(fix, piece[pos:]))
+        parts[i] = "".join(out)
+    return "".join(parts)
+
+
+def strip_passthrough_html(text: str) -> str:
+    """剥掉会被 pandoc 原样透传的 HTML 标签,只留下可见文字。
+
+    内容校验拿源 Markdown 数正文字符时用:``<sub>2</sub>`` 里的标签在产物侧不产出
+    任何文字,源侧照数就是虚增 —— 一份带 14 对 ``<sub>/<sup>`` 的样本源侧 585 字、
+    产物 492 字(84%),平白触发 ``content_text_less``。白名单之外的尖括号(如
+    ``<repetitio>``)会被 :func:`escape_pseudo_html` 转义成文字,不能当标签剥;
+    行内代码与数学片段里的尖括号是可见文字,同样跳过。
+    """
+    lowered = text.lower()
+
+    def drop(match: re.Match) -> str:
+        if AUTOLINK_RE.fullmatch(match.group(0)):
+            return match.group(0)
+        return "" if _is_passthrough_tag(lowered, match) else match.group(0)
+
+    parts = FENCE_RE.split(text)
+    for i in range(0, len(parts), 2):
+        piece, out, pos = parts[i], [], 0
+        for m in PROTECTED_RE.finditer(piece):
+            out.append(TAG_LIKE_RE.sub(drop, piece[pos:m.start()]))
+            out.append(m.group(0))
+            pos = m.end()
+        out.append(TAG_LIKE_RE.sub(drop, piece[pos:]))
         parts[i] = "".join(out)
     return "".join(parts)
 
