@@ -1,0 +1,415 @@
+/* ============================================================
+   novel.css — 中文小说阅读模板（EPUB 3）
+   适配：微信读书 / Apple Books / Kindle / KOReader / Calibre /
+        Readium / Thorium / 掌阅
+   原则：
+   - 字号一律相对（em），交出字号控制权给阅读器
+   - 不写死文字色/背景色；线、底纹用中性半透明灰
+     rgba(127,127,127,α)，浅色和夜间模式下都可见
+   - 正文段落一律 2em 缩进（标题后第一段同样缩进）
+   - 不用 @page / 定位 / vh / var() 等兼容性差的写法
+   ============================================================ */
+
+
+/* ---------- 1. 基础 ---------- */
+
+html { margin: 0; padding: 0; }
+
+body {
+  margin: 1em 1.2em;
+  padding: 0;
+
+  /* 西文先落到 Times，再按简/繁中、日、韩依次回退，最后 serif 兜底 */
+  font-family:
+    "Times New Roman", Georgia,
+    "Songti SC", "Songti TC", "STSong", "PMingLiU",
+    "Noto Serif CJK SC", "Noto Serif CJK TC",
+    "Noto Serif CJK JP", "Noto Serif CJK KR",
+    "Source Han Serif SC", "Source Han Serif TC",
+    "SimSun", "NSimSun",
+    "Yu Mincho", "Hiragino Mincho ProN",
+    "Batang", "Malgun Myeong",
+    serif;
+
+  font-size: 1em;
+  line-height: 1.8;
+
+  overflow-wrap: break-word;
+  word-wrap: break-word;
+}
+
+
+/* ---------- 2. 正文段落 ---------- */
+
+p {
+  margin: 0;
+  padding: 0;
+
+  text-align: justify;
+  text-justify: inter-ideograph;
+
+  text-indent: 2em;
+
+  orphans: 2;
+  widows: 2;
+}
+
+/* 标题后第一段照样缩进（不做「首段不缩进」）。 */
+
+
+/* ---------- 3. 标题：卷 / 章 / 节 ---------- */
+
+h1, h2, h3, h4, h5, h6 {
+  margin-right: 0;
+  margin-left: 0;
+
+  font-family:
+    "Songti SC", "Songti TC", "STSong", "PMingLiU",
+    "Noto Serif CJK SC", "Noto Serif CJK TC",
+    "Source Han Serif SC", "Source Han Serif TC",
+    "SimSun", "NSimSun",
+    "Yu Mincho", "Hiragino Mincho ProN",
+    "Batang", "Malgun Myeong",
+    serif;
+
+  font-weight: 600;
+  line-height: 1.4;
+  text-align: center;
+  text-indent: 0;
+
+  page-break-after: avoid;
+  orphans: 3;
+  widows: 3;
+}
+
+/* 章标题：留白代替分页线，简洁耐看 */
+h1 {
+  margin-top: 2.4em;
+  margin-bottom: 1.5em;
+  font-size: 1.55em;
+  letter-spacing: 0.08em;
+}
+
+h2 {
+  margin-top: 2em;
+  margin-bottom: 0.9em;
+  font-size: 1.28em;
+  letter-spacing: 0.04em;
+}
+
+h3 {
+  margin-top: 1.6em;
+  margin-bottom: 0.6em;
+  font-size: 1.12em;
+}
+
+h4 { margin: 1.5em 0 0.55em; font-size: 1.06em; }
+h5 { margin: 1.3em 0 0.45em; font-size: 1em; }
+h6 { margin: 1.2em 0 0.4em;  font-size: 0.92em; }
+
+/* 章号小字（「第一章」单独一行时用）：<span class="chapter-number">第一章</span> */
+.chapter-number {
+  display: block;
+  margin-bottom: 0.7em;
+  font-size: 0.62em;
+  font-weight: 400;
+  letter-spacing: 0.35em;
+}
+
+/* 卷/部扉页（可选）：整页居中留白，强制前后分页 */
+.part-title {
+  margin: 32% 0 0;
+  text-align: center;
+  text-indent: 0;
+  font-size: 1.7em;
+  font-weight: 600;
+  letter-spacing: 0.2em;
+  page-break-before: always;
+  page-break-after: always;
+}
+.part-title .part-sub {
+  display: block;
+  margin-top: 1.2em;
+  font-size: 0.6em;
+  font-weight: 400;
+  letter-spacing: 0.15em;
+}
+
+
+/* ---------- 4. 场景分隔 ---------- */
+
+/* 推荐用真文字段落：<p class="scenebreak">＊　＊　＊</p>
+   （::after 生成的符号在 Kindle 等引擎不显示） */
+.scenebreak {
+  margin: 1.3em 0;
+  text-align: center;
+  text-indent: 0;
+  letter-spacing: 0.5em;
+}
+
+/* 普通 <hr> 走细线，不抢戏 */
+hr {
+  margin: 1.6em auto;
+  width: 28%;
+  border: 0;
+  border-top: 1px solid rgba(127, 127, 127, 0.45);
+}
+
+
+/* ---------- 5. 引文 / 题记 / 信件 / 诗歌 ---------- */
+
+blockquote {
+  margin: 1.1em 1.3em;
+  padding: 0 0 0 0.9em;
+  border-left: 2px solid rgba(127, 127, 127, 0.35);
+  page-break-inside: avoid;
+}
+blockquote p { text-indent: 2em; }
+
+/* 引文块（如书中的引语、摘录） */
+.quote {
+  margin: 1.2em 1.4em;
+  font-size: 0.96em;
+}
+.quote p { text-indent: 2em; }
+
+/* 题记：整块右对齐的小字，可配 .epigraph-source */
+.epigraph {
+  margin: 2em 1.6em 1.6em;
+  text-align: right;
+  text-indent: 0;
+  font-size: 0.92em;
+  line-height: 1.75;
+}
+.epigraph p { text-indent: 0; }
+.epigraph .epigraph-source {
+  display: block;
+  margin-top: 0.35em;
+}
+
+/* 信件、日记等插入文本块 */
+.letter {
+  margin: 1.2em 1.2em;
+  font-size: 0.97em;
+}
+
+/* 诗歌 / 韵文：保留原始换行 */
+.verse {
+  margin: 1.2em 0 1.2em 1.6em;
+  white-space: pre-wrap;
+  text-indent: 0;
+  line-height: 1.9;
+}
+
+/* 对齐工具类（同时清掉段首缩进，避免居中点偏移） */
+.center { text-align: center; text-indent: 0; }
+.left   { text-align: left;   text-indent: 0; }
+.right  { text-align: right;  text-indent: 0; }
+
+
+/* ---------- 6. 封面 / 扉页 ---------- */
+
+body.cover { margin: 0; padding: 0; text-align: center; }
+
+.cover { margin: 0; padding: 0; text-align: center; }
+.cover img { max-width: 100%; max-height: 100%; }
+
+/* 扉页：<div class="titlepage"> + .book-title / .book-subtitle / .book-author */
+.titlepage {
+  margin-top: 26%;
+  text-align: center;
+  text-indent: 0;
+}
+.book-title {
+  display: block;
+  font-size: 2em;
+  font-weight: 600;
+  line-height: 1.4;
+  letter-spacing: 0.08em;
+}
+.book-subtitle {
+  display: block;
+  margin-top: 1em;
+  font-size: 1.05em;
+  font-weight: 400;
+}
+.book-author {
+  display: block;
+  margin-top: 2.6em;
+  font-size: 1.08em;
+  letter-spacing: 0.05em;
+}
+
+
+/* ---------- 7. 图片与图注 ---------- */
+
+img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: 1.3em auto;
+  border: 0;
+}
+
+svg, image { max-width: 100%; }
+
+figure {
+  max-width: 100%;
+  margin: 1.4em 0;
+  text-align: center;
+  page-break-inside: avoid;
+}
+figure img { margin: 0 auto; }
+
+figcaption {
+  margin-top: 0.6em;
+  font-family:
+    "PingFang SC", "Microsoft YaHei",
+    "Noto Sans CJK SC", sans-serif;
+  font-size: 0.84em;
+  line-height: 1.5;
+  text-align: center;
+  text-indent: 0;
+}
+figcaption p { text-indent: 0; }
+
+
+/* ---------- 8. 脚注 ---------- */
+
+a.footnote-ref {
+  font-size: 0.78em;
+  line-height: 0;
+  vertical-align: super;
+  text-decoration: none;
+}
+
+sup, sub { font-size: 0.75em; line-height: 0; }
+sup { vertical-align: super; }
+sub { vertical-align: sub; }
+
+.footnotes {
+  margin-top: 2.2em;
+  padding-top: 0.7em;
+  border-top: 1px solid rgba(127, 127, 127, 0.45);
+  font-size: 0.84em;
+  line-height: 1.6;
+  page-break-before: avoid;
+}
+.footnotes ol { margin: 0.5em 0 0; padding-left: 1.5em; }
+.footnotes li { margin-bottom: 0.4em; }
+.footnotes p  { text-indent: 0; }
+
+/* Pandoc 在脚注区插的 <hr> 与上面 border-top 叠成两条线，隐掉 CSS 那条留 hr */
+.footnotes > hr { display: none; }
+
+/* Pandoc 3.x 用 <aside epub:type="footnote"> 而不是 <ol><li> */
+.footnotes aside,
+aside[epub|type~="footnote"] {
+  margin: 0 0 0.55em;
+  padding-left: 0.75em;
+  border-left: 2px solid rgba(127, 127, 127, 0.35);
+}
+aside[epub|type~="footnote"] p { margin: 0 0 0.3em; text-indent: 0; }
+aside[epub|type~="footnote"] p:last-child { margin-bottom: 0; }
+
+a.footnote-back {
+  margin-left: 0.3em;
+  font-size: 0.92em;
+  text-decoration: none;
+}
+
+
+/* ---------- 9. 目录（EPUB3 nav） ---------- */
+
+/* 保留 <ol> 结构（EPUB3 规定，换 <ul> 会被 EPUBCheck 判错），编号由 CSS 去掉 */
+nav ol         { list-style-type: none; padding-left: 1.2em; }
+ol.toc         { list-style-type: none; padding-left: 1.4em; }
+ol.toc ol.toc  { margin: 0.15em 0 0; padding-left: 1.3em; list-style-type: none; }
+ol.toc > li    { margin-bottom: 0.35em; }
+
+
+/* ---------- 10. 表格（小说里少用，给个克制的底） ---------- */
+
+table {
+  width: 100%;
+  margin: 1.3em 0;
+  border-collapse: collapse;
+  border-spacing: 0;
+  font-size: 0.92em;
+  line-height: 1.55;
+  page-break-inside: avoid;
+  overflow-wrap: break-word;
+  word-wrap: break-word;
+}
+th, td {
+  padding: 0.4em 0.5em;
+  border: 1px solid rgba(127, 127, 127, 0.45);
+  vertical-align: top;
+  text-align: left;
+  overflow-wrap: break-word;
+  word-wrap: break-word;
+}
+th { font-weight: 600; }
+td p, th p, dd p { text-indent: 0; }
+
+caption {
+  margin: 0.2em 0 0.6em;
+  font-size: 0.86em;
+  line-height: 1.5;
+  text-align: left;
+  text-indent: 0;
+}
+
+dt { margin-top: 0.8em; font-weight: 600; }
+dd { margin: 0.2em 0 0.4em 1.6em; }
+
+
+/* ---------- 11. 列表 / 链接 / 强调 / 代码 ---------- */
+
+ul, ol { margin: 0.6em 0; padding-left: 1.8em; line-height: 1.7; }
+li     { margin-bottom: 0.2em; }
+li p   { text-indent: 0; }
+
+a {
+  text-decoration: underline;
+  overflow-wrap: break-word;
+  word-wrap: break-word;
+}
+
+strong, b { font-weight: 600; }
+em, i     { font-style: italic; }
+
+code {
+  font-family: "Cascadia Mono", Consolas, "Liberation Mono", "Courier New", monospace;
+  font-size: 0.9em;
+}
+
+pre {
+  margin: 1.2em 0;
+  padding: 0.8em 1em;
+  font-family: "Cascadia Mono", Consolas, "Liberation Mono", "Courier New", monospace;
+  font-size: 0.86em;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  word-wrap: break-word;
+  background: rgba(127, 127, 127, 0.12);
+  border: 1px solid rgba(127, 127, 127, 0.35);
+  page-break-inside: avoid;
+}
+pre code { padding: 0; margin: 0; background: transparent; border: 0; font-size: 1em; }
+
+
+/* ---------- 12. 分页控制 ---------- */
+
+h1, h2, h3, h4, h5, h6,
+figure, table, pre, blockquote {
+  page-break-inside: avoid;
+}
+
+h1, h2, h3, h4, h5, h6 {
+  page-break-after: avoid;
+}
+
+/* 需要强制新起一页时用：<div class="pagebreak"></div> 或给元素加 class="newpage" */
+.newpage { page-break-before: always; }
