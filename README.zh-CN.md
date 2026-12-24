@@ -162,7 +162,7 @@ OCR 或 PDF 提取出来的 Markdown 往往不能直接拿来阅读，因此转�
 - 脚注
 - 代码块
 - 内部链接
-- EPUB CSS
+- EPUB 样式：内置「默认 / 小说 / 学术 / 现代」四套，或自定义 `.css`
 
 同时会对生成的 EPUB 进行基本结构检查。
 
@@ -537,28 +537,18 @@ work/
 
 ## EPUB 样式
 
-默认样式位于：
+随包提供四套样式 —— 默认样式与三套预设：
 
 ```text
-config/book.css
+config/book.css             # 默认 —— 精装书排版
+config/styles/novel.css     # 小说：衬线正文、首行缩进、章节留白
+config/styles/academic.css  # 论文与教材：无衬线标题、不缩进、段间留白
+config/styles/modern.css    # 屏幕阅读：全无衬线、左对齐
 ```
 
-它主要负责：
+在「设置 → EPUB 样式」里选一套，或在命令行传 `--css novel`、`--css academic`、`--css modern`；选「自定义 CSS 文件」（或 `--css <路径>`）可以换成你电脑上任意 `.css`。选中的样式表会内嵌进 EPUB，`config/` 里的文件不会被修改。
 
-* 中文正文排版
-* 首行缩进
-* 标题样式
-* 图片
-* 表格
-* 公式
-* 代码块
-* 脚注
-
-样式不会强制指定阅读器的文字颜色和背景颜色，因此一般可以配合阅读器的深色模式使用。
-
-字体和字号也可以由阅读器覆盖。
-
-如果你有自己的阅读习惯，可以直接修改 `book.css`。
+每套样式都覆盖中文正文、首行缩进、标题、图片、表格、公式、代码块与脚注，都不强制指定文字与背景颜色（一般可以配合阅读器的深色模式），字体和字号也仍可由阅读器覆盖。如果你有自己的阅读习惯，可以修改 `config/book.css`，或用 `--css` 指向自己的文件。
 
 ---
 
@@ -820,7 +810,7 @@ PDF 保存的是页面排版结果，而不是一本结构化电子书。
 
 因此以下内容可能需要人工检查：
 
-* 双栏排版
+* 多栏复杂排版
 * 复杂表格
 * 特殊标题
 * 诗歌
@@ -853,7 +843,13 @@ MinerU 分段之后，跨段边界的表格和段落可能被截断。
 
 ### EPUB 检查
 
-目前项目内置了针对实际阅读问题的 EPUB 检查，但尚未使用 EPUBCheck 完成完整的 EPUB 标准合规验证。
+内置校验证明「包自洽、内容没丢」，但不是完整的 EPUB 3 规范检查。要在每次转换后再跑一次 [EPUBCheck](https://github.com/w3c/epubcheck)（需要 Java 11+）：
+
+```powershell
+uv run python scripts/install_epubcheck.py      # 下载到 .tools/epubcheck/（SHA256 固定）
+```
+
+`config.yaml` 的 `verify.epubcheck` 控制它：`auto`（默认 —— 装了就跑，问题记为警告）、`on`（规范错误判转换失败）、`off`（跳过）。单次运行可用 `PDF2EPUB_EPUBCHECK` 覆盖。它抓到过真问题：目录列表曾被从 `<ol>` 改写成 `<ul>` 来去编号，EPUBCheck 对每本产物都报 `RSC-005`；现在列表保持 `<ol>`、用 CSS 去编号 —— 0 错误 0 警告。
 
 ### 界面与其他
 
@@ -880,7 +876,7 @@ src/
     ├── detector/       # PDF 类型检测
     ├── clean/          # Markdown 清理(IR 引擎:规则 → Patch → 报告)
     ├── ir/             # IR(块 / 对齐 / 往返渲染)
-    ├── markdown/       # 清理判定与阈值
+    ├── markdown/       # 清理判定、阈值与脚注
     ├── epub/           # EPUB 生成与检查
     ├── batch.py        # 批处理编排
     ├── artifacts.py    # 产物路径 / 撞名 / 失败收尾
@@ -892,7 +888,8 @@ src/
 
 config/
 ├── config.yaml     # 默认配置
-└── book.css        # EPUB 样式
+├── book.css        # 默认 EPUB 样式
+└── styles/         # 内置样式（小说 / 学术 / 现代）
 
 desktop/             # Windows 桌面端
 docs/                # 截图、设计与验收资料

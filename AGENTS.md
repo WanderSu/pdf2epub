@@ -1,6 +1,6 @@
 # AGENTS.md — pdf2epub
 
-Python CLI + Tauri 2/React 19 桌面端：把电子版/扫描版 PDF 和 Markdown 转成 EPUB。当前基线 v0.6.5（ROADMAP.md）。维护者使用说明以中文为主。
+Python CLI + Tauri 2/React 19 桌面端：把电子版/扫描版 PDF 和 Markdown 转成 EPUB。当前基线 v0.7.0（ROADMAP.md）。维护者使用说明以中文为主。
 
 ## 必读（动手前）
 
@@ -47,6 +47,6 @@ cd desktop/src-tauri && cargo test       # 需要 Rust + Windows 工具链
 
 ## 当前机会点（ROADMAP 摘录）
 
-- v0.7.x：Marker 等后端评估；多栏阅读顺序；跨页图片；图片/题注关联；跨页表格、合并单元格；公式显示兼容；上下标/特殊字符/字体回退；失败页局部重试（依赖后端能力）。
+- v0.7.x：Marker 等后端评估；图片/题注关联；合并单元格与复杂表格；公式显示兼容；字体回退的跨阅读器复检；失败页局部重试（依赖后端能力）。（多栏、跨页图片、续表、上下标/特殊字符与自选 EPUB 样式已在 v0.7.0 交付，见 ROADMAP）
 - v1.0：Windows 安装/升级/卸载验证、UAC 路径、数据迁移；代码签名评估。
 - 已知限制不算 bug：见 ROADMAP「已知行为与限制」。

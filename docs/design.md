@@ -27,7 +27,7 @@ Windows 下的 PDF → EPUB 转换工具：把电子版 PDF、扫描版 PDF 与�
 ## 2. 统一中间格式
 
 ```text
-输入 ──► 提取 ──► work/<书名>/book.md + images/ ──► 清理 ──► Pandoc + book.css ──► EPUB ──► 双层校验
+输入 ──► 提取 ──► work/<书名>/book.md + images/ ──► 清理 ──► Pandoc + CSS（默认 book.css）──► EPUB ──► 双层校验
 ```
 
 **所有来源都必须先变成同一份 Markdown**：不允许任何解析器直接产出自己的 EPUB。这样替换 PDF 解析器或 OCR 服务时，后处理一行都不用改。
@@ -64,10 +64,10 @@ Windows 下的 PDF → EPUB 转换工具：把电子版 PDF、扫描版 PDF 与�
 
 统一 `Backend` 接口，具体服务与后续流程解耦（见 §11）。凭证读取顺序：显式参数 → 环境变量（`MINERU_API_TOKEN` / `PADDLEOCR_TOKEN`）→ 项目根 `apikey.json`（用户维护）；**Token 不打印、不进日志、不进会话记录，也绝不提交到版本库**。
 
-- **PyMuPDF4LLM（本地）**：逐页提取（`page_chunks=True`），图片按需导出，并同时写出段落级**本地证据层** `work/<书名>/evidence.json`（每块一条，带 0-indexed `page_idx`；形状与云端 `content_list.json` 相同，只是页号已是整本页码）。它不提供版面坐标与标题层级 —— 只回答「这段文字属于第几页」，而这正是页归属、页眉页脚判定与跨页拼接缺的那一条事实。故意不把 `#` 行标成标题：标题裁决层一旦介入会把 h1/h2 归一成同一级（书名变章），电子书本来就有后端给的层级。行间公式是矢量绘制，会被渲染成 PNG（见 §6 公式一节）。
+- **PyMuPDF4LLM（本地）**：逐页提取（`page_chunks=True`），图片按需导出，并同时写出段落级**本地证据层** `work/<书名>/evidence.json`（每块一条，带 0-indexed `page_idx`；形状与云端 `content_list.json` 相同，只是页号已是整本页码）。它不提供版面坐标与标题层级 —— 只回答「这段文字属于第几页」，而这正是页归属、页眉页脚判定与跨页拼接缺的那一条事实。故意不把 `#` 行标成标题：标题裁决层一旦介入会把 h1/h2 归一成同一级（书名变章），电子书本来就有后端给的层级。行间公式是矢量绘制，会被渲染成 PNG（见 §6 公式一节）。多栏页走「栏优先」阅读顺序（`detector/columns.py::multi_column_pages` 决定哪些页换 rag 路由），页底孤立图/纯图页不漏图（`image_orphan`），真实排版上下标按原始 span 的字号与基线重建（`_restore_sub_superscript`）。
 - **云端（MinerU / PaddleOCR-VL）**：输出 LaTeX + images。单任务有页数上限，超过时按 `page_ranges` 分片提交到同一 batch，结果按段序合并为统一的 `book.md` + `images/`（跨段重名图片：内容相同则复用同一份，内容不同才加前缀并改引用），并写入真实页码注释。PaddleOCR-VL 的版面标签过滤**默认忽略 `footnote`**（脚注整批不出现在返回的 Markdown 里），必须显式覆盖成「过滤页眉页脚/页码/边注、保留脚注」；该过滤列表与模型/开关一样参与 OCR 参数指纹，否则改配置后会命中旧结果的缓存。
 - **结构化结果 → 同一套脚注引擎（只做 JSON → Markdown，不做 JSON → EPUB）**：两个云后端都提供结构化块（MinerU `*_content_list.json` 的 `page_footnote`；PaddleOCR-VL JSONL 的 `parsing_res_list[].block_label == "footnote"`），后端各自把它们**归一化成同形块**（`type`/`text`/`page_idx`/`bbox`，bbox 一律 0-1000，PaddleOCR 的页面像素坐标按 `dataInfo.pages[]` 换算）随段缓存落盘（都叫 `content_list.json`），再交给 `markdown/footnotes.py` 这一个引擎配对与渲染 —— 两个后端**不各写一套匹配逻辑**，后端差异只留在适配器里（PaddleOCR 的 Markdown 本身带脚注文本，由适配器先剥离再交给引擎，避免同一段出现两份）。只处理 `page_footnote`：页眉 / 页脚 / 页码 / 边注是页面装饰，markdown 侧本来就要过滤（与 PaddleOCR 的 `markdownIgnoreLabels` 一致）。老段缓存里没有结构化结果时照常复用合并，只是那段补不回脚注 —— 不为此判缓存失效（那会让用户重复上传、重复计费）。
-- **脚注配对只用可验证的证据（错配比不配更危险）**：按 marker 分组后要求两边**数量相等**、组内按阅读顺序**一一对应**，且每一对都要过**页窗**（脚注所在页 = 引用所在页，或紧随其后一页 —— MinerU 的正文块可能跨页，块归属页取起始页）；任何一对不过页窗，**整组都不转**（顺序一旦错位，后面全是错的）。同页 = high、相邻页 = medium，只有这两档会转换；证据不足、有多个候选、数量不等时，脚注**原样以普通文本留在原位置**（内容不丢），正文 marker 也不动（不误链）。编号按阅读顺序跨分片递增，分片合并后不撞号，重复运行结果一致。
+- **脚注配对只用可验证的证据（错配比不配更危险）**：按 marker 分组后要求两边**数量相等**、组内按阅读顺序**一一对应**，且每一对都要过**页窗**（脚注所在页 = 引用所在页，或紧随其后一页 —— MinerU 的正文块可能跨页，块归属页取起始页）；任何一对不过页窗，**整组都不转**（顺序一旦错位，后面全是错的）。同页 = high、相邻页 = medium，只有这两档会转换；证据不足、有多个候选、数量不等时，脚注**原样以普通文本留在原位置**（内容不丢），正文 marker 也不动（不误链）。编号按阅读顺序跨分片递增，分片合并后不撞号，重复运行结果一致。marker 同时认圈码与单编号方括号 `[1]`（含 `<sup>[1]</sup>` 形态）；多编号引用（`[2,3]`）无法可靠判定对应项，保留原文不猜。
 - **脚注回链**：pandoc 的 epub3 writer 只写正文侧的 `noteref`，不写脚注侧的 `doc-backlink`，所以 `epub/pandoc.py` 在产物侧补回链（只在产物确实含脚注时才重写 zip，`mimetype` 必须仍是第一个条目且不压缩）。
 - **降级**：云端解析失败时渲染纯图（JPEG 压缩）重试一次。判定只看云端返回的 `err_msg`，不看自己拼的中文前缀 —— 否则任何失败都会触发重试，白跑一轮并重复消耗额度。
 - **续跑**：两层缓存，都按**内容指纹**（不是 mtime）命中，因此重渲染、复制过的文件也能接上。① 任务缓存 `work/<书名>/.ocr_task.json`：提交成功即写 `batch_id` / `job_id`，任务终结（拿到结果或判死）后清除 —— 重跑先探测它是否仍可用，可用就继续轮询并解包，**不重新上传**。② 段结果缓存 `work/<书名>/_parts/<段标识>/`：**每一段的结果一拿到就落盘**（`full.md` + `images/` + 校验信息，校验信息最后写），重跑只补缺失的段 —— 云端任务成功即已计费，已完成（或已抢救下来）的段绝不再 OCR 一次。缓存键 = 后端 + 源文件指纹 + OCR 参数指纹 + 段标识，换模型/语言/开关或源文件变了都不会误命中。超时、Ctrl+C、关掉桌面端都不会白扣配额；`--no-resume` 强制重提。
@@ -78,7 +78,7 @@ Windows 下的 PDF → EPUB 转换工具：把电子版 PDF、扫描版 PDF 与�
 
 - **IR 三层**：可编辑块（md 切片，逐字节可还原）+ 只读证据块（后端 `content_list`）+ 两者的对齐链接。`render(parse(md)) == md` 是硬约束。
 - **一切改动都是 Patch**：`before`/`after` 各带哈希、证据、依赖、来源指纹。报告 `work/<书名>/ir/clean-report.json` + `clean.diff` 记下每条提案的判定与理由，可复核、可按逆序撤销（撤销前校验 `after` 哈希）。
-- **执行顺序是策略的一部分**（`clean/policy.py` 的 `PIPELINE_ORDER`）：页码行 → 页眉页脚重复行（必须在跨页拼接之前，否则页眉会被拼进正文）→ 中文排版空格 → 空行压缩 → 行尾空白（必须在拼接之前：诗行硬换行本身就是行尾两空格）→ 跨页断行拼接（含诗行硬换行）→ OCR 拆词空格合并（必须在拼接之后：先还原段落，再修词内空格）→ 重复标题去重 → 空标题删除与层级收敛。图片引用校验只报结论，不改正文。
+- **执行顺序是策略的一部分**（`clean/policy.py` 的 `PIPELINE_ORDER`）：页码行 → 页眉页脚重复行（必须在跨页拼接之前，否则页眉会被拼进正文）→ 卷首去重（书名/作者/出版社字段，排在标题层级之前）→ 中文排版空格 → 空行压缩 → 行尾空白（必须在拼接之前：诗行硬换行本身就是行尾两空格）→ 跨页断行拼接（含诗行硬换行）→ OCR 拆词空格合并（必须在拼接之后：先还原段落，再修词内空格）→ 跨页续表合并（显式续标记「表 N(续)」且主/续表表头逐字节相同才合并，排在标题处理之前）→ 标题层级与相邻重复标题去重。图片引用校验只报结论，不改正文。
 - **标题裁决层（`ir/structure.py`）以目录为权威**：目录页（连续 ≥3 行「标题 + 页码」）认出的条目标题才是「章」；目录带作者列时（`标题……作者 35`）作者栏一并读出，署名行不再成为章；目录之外的标题降为章内小节（不再与章并列），裸编号（`六`）、纯标点（`=`）、以冒号收尾的称呼行降回正文。OCR 把章名排成繁简/异体两套字（目录「巡线工」/正文「巡 綫 工」）时按**目录顺序**补认：前后两条都找到落点、中间恰好剩一个标题时才认。判据与验收见 `tests/test_ir_structure_headings.py`。
 - **每条规则都要在策略表里表态**：`confidence`（explicit / derived / heuristic）、`auto_apply`、`why`。启发式规则默认只产建议，正式流程允许落地的必须写清凭什么；新规则不登记就报错，不允许"默认放行"。
 - **结构性块不可改写**：代码块、脚注定义块、表格、行间数学、页码注释在 IR 里是不可编辑的块，规则看不到它们的内部（不是"每条规则各自记得跳过"）。效果同旧实现的整体掩码：代码块里的纯数字行不会被当页码删、`###` 不会被当空标题删、脚注被拼进正文后 pandoc 认不出脚注这类损坏不会发生。脚注块范围与 pandoc 语法一致（定义行 + 缩进 ≥ 4 空格的续行），内容保留原文（不做空格修正，与代码块同一取舍）。
@@ -131,7 +131,7 @@ CSS 只提供排版（字号、行高、缩进、间距、分页），**不指�
 `--strict` 是更严的一档：内容对照的「疑似缩水」也判失败。校验失败是确定性结果，
 **不重试** —— 重试会重复消耗云端额度。
 
-验收样本：普通中文电子书、双栏、图片多、公式多、脚注、中英混排、扫描书、复杂排版扫描书、混合型、已有 Markdown。仓库 `samples/` 提供 6 类实体样本，缺的类目由 `tests/conftest.py` 合成样本覆盖。
+验收样本：普通中文电子书、双栏、图片多、公式多、脚注、中英混排、扫描书、复杂排版扫描书、混合型、已有 Markdown。固定评测集在 `samples/eval/manifest.json`（11 个样本，含 `scripts/make_eval_samples.py` 合成的跨页图片、复杂表格、特殊字符），评测方法与真机抽检清单见 `docs/evaluation/`；缺的类目由 `tests/conftest.py` 合成样本覆盖。
 
 ## 8. 桌面端
 
@@ -159,6 +159,7 @@ Tauri 2 壳 + React，UI 按设计稿实现；**业务逻辑全部在引擎里**
 ebook-converter <文件|目录>... -o output
     [--backend auto|pymupdf|mineru|paddleocr] [--retries N] [--force]
     [--clean-disable LIST] [--clean-enable LIST] [--strict] [--lang zh-CN]
+    [--css default|novel|academic|modern|PATH]
     [--json-events]
     [--dry-run [--json]] [--dump-ir] [--no-resume]
     [--log FILE|--no-log] [--verbose]
@@ -195,7 +196,7 @@ src/
                     #              mineru_parts（分段计划）/ mineru_package（结果包）
     clean/          # IR 清理引擎（options / rules / engine / patch / report / pipeline）
     ir/             # IR 模型、解析、对齐、存储与渲染
-    markdown/       # textrules（判定与阈值）/ bold（强调字体 → 粗体）
+    markdown/       # textrules（判定与阈值）/ bold（强调字体 → 粗体）/ footnotes（结构化脚注重建）
     epub/           # pandoc（封装）/ verify（结构）/ content（内容对照）
     page_result.py  # 页单元：页码、排序、页码注释、扫描区段规划
     events.py       # 阶段事件流（--json-events）
@@ -212,7 +213,7 @@ config/           # config.yaml + book.css + styles/(内置 EPUB 样式)
 desktop/          # Tauri 2 壳（React + Tailwind）
 samples/          # 测试样本（入库：现场生成的 PDF 与真实书籍小样本）
 tests/            # pytest（多数样本现场生成；test_epub_realbook.py 跑 samples/ 下的真实书）
-docs/             # design.md（本文件）+ 阶段档案 + README 截图
+docs/             # design.md（本文件）+ 安装/评测/抽检文档 + README 截图
 scripts/          # 样本生成 / 端到端 / 校验 / 版本与打包
 ```
 
