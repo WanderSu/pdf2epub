@@ -21,6 +21,7 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
+from pdf2epub.epub.pandoc import strip_passthrough_html
 from pdf2epub.epub.verify import VerifyResult, verify_epub
 from pdf2epub.page_result import page_marks, parse_pages
 #: Markdown 图片引用:![alt](路径) —— 只取文件名去重(不同目录同名视为同一张)
@@ -105,17 +106,21 @@ def markdown_math_count(md: str) -> int:
 def markdown_text_chars(md: str) -> int:
     """Markdown 正文的非空白字符数(剥掉标记、图片引用与原始 HTML 标签)。
 
-    原始 HTML 必须剥掉:``<br />`` 在 Markdown 侧只是 5 个字符,在产物里被解析成
-    换行、一个字都不贡献。不剥的话,一本靠 ``<br>`` 分行的 OCR 书(md 侧虚增 10%
-    以上)会触发 ``content_text_less`` —— ``--strict`` 下直接判失败,而正文一个字
-    都没少。只剥**空元素**这类确定不产出可见文字的量,``<repetitio …>`` 这种被
-    pandoc 转义成文字的尖括号片段仍然照常计数。
+    会被 pandoc 原样透传的 HTML 标签必须剥掉:``<br />`` 在 Markdown 侧只是 5 个
+    字符,在产物里被解析成换行、一个字都不贡献。不剥的话,一本靠 ``<br>`` 分行的
+    OCR 书(md 侧虚增 10% 以上)会触发 ``content_text_less`` —— ``--strict`` 下直接
+    判失败,而正文一个字都没少。同样的账还算在内联排版标签上:后端(pymupdf_backend)
+    用 ``<sub>`` / ``<sup>`` 标真实上下标,一份 14 对的样本源侧虚增 126 字、产物
+    侧只剩 84%,正常书照样被判成「正文明显少于 Markdown」。
+
+    剥哪些由 :func:`pdf2epub.epub.pandoc.strip_passthrough_html` 决定 —— 与生成侧
+    :func:`~pdf2epub.epub.pandoc.escape_pseudo_html` 同一条白名单判据:只有真被透传
+    成标签的才不产文字,``<repetitio …>`` 这类被转义成文字的尖括号片段仍然照常计数。
     """
     text = FENCE_RE.sub("", md)
     text = re.sub(r"<!--.*?-->", "", text, flags=re.S)          # 页码注释
     text = IMG_RE.sub("", text)
-    text = RAW_BR_RE.sub("", text)                              # <br> / <br/> / </br>
-    text = IMG_HTML_RE.sub("", text)                            # <img …>
+    text = strip_passthrough_html(text)                         # <br> / <img> / <sub> …
     text = MD_LINK_RE.sub(r"\1", text)                          # 链接留文字
     text = re.sub(r"^#{1,6}\s*", "", text, flags=re.M)
     text = re.sub(r"[*_`>|#]", "", text)

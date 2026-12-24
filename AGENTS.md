@@ -16,12 +16,12 @@ Python CLI + Tauri 2/React 19 桌面端：把电子版/扫描版 PDF 和 Markdow
 
 ## 目录与边界
 
-| 目录 | 内容 | 主要维护者 |
-| --- | --- | --- |
-| `src/pdf2epub/` | 检测、后端、IR、清理、EPUB、批量、CLI、AI 校对后端 | `pdf-core` |
-| `desktop/` | React 19 + TS + Tailwind 4、Tauri 2/Rust、i18n | `pdf-desktop` |
-| `tests/`、`scripts/`、`docs/`、`README*` | 测试、评估/验证脚本、文档 | `pdf-qa` |
-| `config/`、`installer/`、`.github/` | 默认配置、安装器、CI | `pdf-lead` 把关 |
+| 目录 | 内容 |
+| --- | --- |
+| `src/pdf2epub/` | 检测、后端、IR、清理、EPUB、批量、CLI、AI 校对后端 |
+| `desktop/` | React 19 + TS + Tailwind 4、Tauri 2/Rust、i18n |
+| `tests/`、`scripts/`、`docs/`、`README*` | 测试、评估/验证脚本、文档 |
+| `config/`、`installer/`、`.github/` | 默认配置、安装器、CI |
 
 代码与 docstring 用中文；界面文案必须同时有中英文（`desktop/src/i18n.ts`）。
 
@@ -36,15 +36,6 @@ cd desktop/src-tauri && cargo test       # 需要 Rust + Windows 工具链
 ```
 
 容器里可能缺少 `uv` / Rust 工具链：跑不了就如实写“未运行 + 原因”，禁止伪造通过。
-
-## 协作约定（多 agent）
-
-- 每个 agent 在自己的 git worktree 工作，分支 `bot/<name>`；不要直接改 `main`。
-- 工作树：`/opt/data/workspace/pdf2epub-wt/{lead,core,desktop,qa}`
-- 主克隆 `/opt/data/workspace/pdf2epub` 只用于参考与合并。
-- 任务板与交接：`/opt/data/workspace/handoff/tasks.md`、`status-<name>.md`
-- 只有 `pdf-lead` 合并、改 ROADMAP 状态、改版本号、动 CHANGELOG。
-- 不 push 到 GitHub、不 Force push、不改写他人分支。
 
 ## 硬规则
 

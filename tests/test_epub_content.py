@@ -632,6 +632,27 @@ def test_markdown_text_chars_ignores_void_html() -> None:
     # 被 pandoc 转义成**文字**的尖括号片段仍然是正文,不能被当成标签剥掉
     assert markdown_text_chars("<repetitio>") == len("<repetitio")
 
+
+def test_inline_html_tags_do_not_inflate_source_chars(tmp_path: Path) -> None:
+    """``<sub>/<sup>`` 这类内联排版标签不产出可见文字,源侧照数会误报正文缩水。
+
+    修复前:本地 PDF 后端用 ``<sub>/<sup>`` 标真实上下标,一份 14 对的「特殊字符」
+    样本源侧数成 585 字、产物侧 492 字(84%),正常产物触发 ``content_text_less``
+    (违反「正常产物零告警」);而产物里一个字都没少。
+    """
+    body = "化学式:H<sub>2</sub>O、CO<sub>2</sub>、H<sub>2</sub>SO<sub>4</sub>,以及 mc<sup>2</sup> 与 x<sub>1</sub>。"
+    assert markdown_text_chars(body) == len("化学式:H2O、CO2、H2SO4,以及mc2与x1。")
+    # 白名单之外的尖括号会被转义成文字(不是标签),行内代码里的尖括号也是可见文字
+    assert markdown_text_chars("<b>裸标签 没闭合") == len("<b裸标签没闭合")
+    assert markdown_text_chars("`<b>x</b>`") == len("<bx</b")
+
+    src = tmp_path / "src"
+    epub = build_epub(src, tmp_path / "subsup.epub", body=body,
+                      with_image=False, with_math=False)
+    report = verify_content(src / "book.md", epub)
+    assert report.issues == [], [i.message for i in report.issues]
+
+
 # ---------------------------------------------------------------- 页级质量检查
 # 整体字符数对得上,不代表每页都好:一页只识别出页码、一页整页漏字,总量可能仍有 96%。
 # 这里逐页看文字量与图片数,把「空页」交给人复核;扫描书的图版页天然没字,只统计不告警。

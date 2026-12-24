@@ -14,8 +14,17 @@ from pathlib import Path
 
 import pytest
 
-from pdf2epub.markdown.footnotes import (HIGH, MEDIUM, PAGE_BREAK_TYPE, block_page_spans,                                load_content_list, match_footnotes,
-                                reconstruct_footnotes, scan_refs, structured_footnotes)
+from pdf2epub.markdown.footnotes import (
+    HIGH,
+    MEDIUM,
+    PAGE_BREAK_TYPE,
+    block_page_spans,
+    load_content_list,
+    match_footnotes,
+    reconstruct_footnotes,
+    scan_refs,
+    structured_footnotes,
+)
 
 BODY = "这一行正文足够长,用来让内容块与 Markdown 对齐成功。"
 
@@ -184,6 +193,38 @@ def test_ocr_superscript_variant_is_recognised() -> None:
     assert res.stats["linked"] == 1
     assert "引用在这里 [^1]。" in res.md
     assert "[^1]: 注释。" in res.md
+
+
+def test_bracket_number_marker_becomes_footnote() -> None:
+    """`[1]` 式页脚注与引用有同页证据时，也应成为原生脚注。"""
+    md, blocks = build({0: (f"{BODY}引用在这里[1]。", ["[1] 第一条注释。"])})
+
+    res = reconstruct_footnotes(md, blocks)
+
+    assert res.stats["linked"] == 1 and res.stats[HIGH] == 1
+    assert "引用在这里[^1]。" in res.md
+    assert "[^1]: 第一条注释。" in res.md
+
+
+def test_html_sup_bracket_marker_replaces_the_whole_tag() -> None:
+    """本地 PDF 路径生成 `<sup>[1]</sup>` 时，不能把 Markdown 留在 HTML 标签里。"""
+    md, blocks = build({0: (f"{BODY}引用在这里<sup>[1]</sup>。", ["[1] 注释。"])})
+
+    res = reconstruct_footnotes(md, blocks)
+
+    assert "引用在这里[^1]。" in res.md
+    assert "<sup>[^1]</sup>" not in res.md
+
+
+def test_bracket_reference_list_is_not_guessed_as_a_single_footnote() -> None:
+    """`[2,3]` 无法确定对应项，必须原样保留，不能静默选其中一个。"""
+    md, blocks = build({0: (f"{BODY}参考资料[2,3]。", ["[2] 第二条注释。"])})
+
+    res = reconstruct_footnotes(md, blocks)
+
+    assert res.stats["linked"] == 0
+    assert "参考资料[2,3]。" in res.md
+    assert "[2] 第二条注释。" in res.md
 
 
 def test_line_initial_marker_is_not_a_reference() -> None:

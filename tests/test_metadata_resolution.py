@@ -18,9 +18,9 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from conftest import BOOK_CSS, _pandoc, make_pdf
 
-from conftest import BOOK_CSS, PROJECT_ROOT, _pandoc, make_pdf
-from pdf2epub.metadata import (first_heading, front_fields, pdf_document_meta,                      resolve_book_meta)
+from pdf2epub.metadata import first_heading, front_fields, pdf_document_meta, resolve_book_meta
 
 # ---------------------------------------------------------------- 分级
 
@@ -244,6 +244,21 @@ def test_book_css_styles_the_footnote_aside_the_way_pandoc_writes_it() -> None:
     assert 'aside[epub|type~="footnote"]' in css
     # 两套并存是故意的:不支持命名空间选择器的老阅读器要靠 class 规则兜底
     assert ".footnotes aside" in css
+
+
+def test_book_css_has_cross_script_font_fallbacks() -> None:
+    """字体不嵌入，但简繁中、日、韩及符号均有候选与通用族兜底。"""
+    css = BOOK_CSS.read_text(encoding="utf-8")
+    for family in (
+        '"Noto Serif CJK TC"',
+        '"Noto Serif CJK JP"',
+        '"Noto Serif CJK KR"',
+        '"Segoe UI Symbol"',
+        '"Noto Sans Symbols 2"',
+        '"Noto Sans Math"',
+    ):
+        assert family in css
+    assert "serif;" in css
 
 
 def test_add_contributor_is_idempotent(tmp_path: Path) -> None:
