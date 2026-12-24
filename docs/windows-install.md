@@ -2,8 +2,8 @@
 
 > 目标（来自待办清单）：发行版 release 应更适用于**常规软件安装流程** —— 下载安装包 → 双击 →
 > 下一步/完成 → 开始菜单与卸载项 → 升级保留数据。
-> 本文件是**评估稿**：现状证据、可选方案、推荐路线、文件级改动清单、迁移规则与验收。
-> 实施拆成两阶段，见 §7。
+> 本文件是这次改造的**设计与实施记录**：阶段 1a/1b（数据目录）与 per-user NSIS 安装器已在 v0.6.2
+> 落地（见 §8），现状以 README 为准，后续变化见 ROADMAP。
 
 ## 1. 现状（绿色版）
 
@@ -11,7 +11,7 @@
 |---|---|---|---|
 | `<安装根>\pdf2epub.exe` | 发布包 | Tauri 壳 | 否（安装时写一次） |
 | `<安装根>\cli\`（190 MB） | 发布包 | PyInstaller 引擎 onedir | 否 |
-| `<安装根>\config\` | 发布包 | `config.yaml` / `book.css`（只读） | 否，但引擎只需要读 |
+| `<安装根>\config\` | 发布包 | `config.yaml` / `book.css` / `styles/`（只读） | 否，但引擎只需要读 |
 | `<安装根>\apikey.json` | **设置页会写** | 云端/ AI 凭证 | **否** → 保存凭证失败 |
 | `<安装根>\work\` | **引擎会写** | 中间产物、解析缓存（`_parts/` 是钱） | **否** → 转换失败 |
 | `<安装根>\output\` | **引擎会写** | 交付的 EPUB | **否** → 转换失败 |
@@ -107,9 +107,8 @@
 
 - 大概率**不需要改**：`cwd` 变成数据目录后，`api_key_file()` 的 cwd 分支即命中；
   `config_dir()` 由 exe 上级命中；pandoc 走 `PDF2EPUB_PANDOC`。
-- 仍需补一条：`_roots()` 增加环境变量 `PDF2EPUB_DATA_DIR`（可选），用于「壳没传 cwd 的
-  特殊调用」（例如用户从命令行调 `cli.exe`），让凭证/默认目录仍然可定位。
-  带单测：`PDF2EPUB_DATA_DIR` 优先于 cwd。
+- 数据目录可由环境变量 `PDF2EPUB_DATA`（可选）覆盖（`paths.data_root()`，测试与便携部署用）；
+  壳没传 cwd 的特殊调用（例如用户从命令行调 `cli.exe`）靠它定位凭证与默认目录。
 - `PANDOC_MISSING_HINT` 文案改为「放进数据目录的 pandoc/ 或安装目录的 pandoc/」。
 
 ### 4.5 安装器（新增 `installer/` 与 `scripts/build_installer.py`）

@@ -157,7 +157,7 @@ The final output is an EPUB containing:
 - footnotes
 - code blocks
 - internal links
-- EPUB stylesheet
+- EPUB stylesheet: built-in Default / Novel / Academic / Modern presets, or your own `.css`
 
 The result is also checked for basic structural problems.
 
@@ -531,26 +531,18 @@ If you want to fix something by hand, edit `book.md` and build the EPUB again. T
 
 ## EPUB styling
 
-The default stylesheet lives at:
+Four stylesheets ship with the app — the default one and three presets:
 
 ```text
-config/book.css
+config/book.css             # default — hardcover book layout
+config/styles/novel.css     # fiction: indented serif text, roomy chapter openings
+config/styles/academic.css  # papers and textbooks: sans headings, no indent, spaced paragraphs
+config/styles/modern.css    # screen reading: sans-serif throughout, left aligned
 ```
 
-It covers:
+Pick one in Settings → EPUB stylesheet, or pass `--css novel`, `--css academic` or `--css modern` on the command line. "Custom CSS file" (or `--css <path>`) embeds any `.css` from your computer instead. The selected stylesheet is copied into the EPUB; the file in `config/` is never modified.
 
-* body text for Chinese
-* first-line indentation
-* headings
-* images
-* tables
-* formulas
-* code blocks
-* footnotes
-
-The stylesheet does not force text or background colours, so it generally works with a reader's dark mode. Fonts and font sizes can be overridden by the reader as well.
-
-If you have your own preferences, edit `book.css`.
+Every stylesheet covers body text for Chinese, first-line indentation, headings, images, tables, formulas, code blocks and footnotes. None of them forces text or background colours, so they generally work with a reader's dark mode, and fonts and font sizes can still be overridden by the reader. If you have your own preferences, edit `config/book.css` or point `--css` at your own file.
 
 ---
 
@@ -805,7 +797,7 @@ Some problems come from PDF conversion itself and cannot be solved completely.
 
 A PDF stores a layout, not a structured book. These may need a manual check:
 
-* two-column layouts
+* complex multi-column layouts
 * complex tables
 * unusual headings
 * poetry
@@ -869,7 +861,7 @@ src/
     ├── detector/       # PDF type detection
     ├── clean/          # Markdown cleanup (IR engine: rules → patches → report)
     ├── ir/             # IR (blocks / alignment / round-trip render)
-    ├── markdown/       # cleanup predicates & thresholds
+    ├── markdown/       # cleanup predicates, thresholds & footnotes
     ├── epub/           # EPUB generation and checks
     ├── batch.py        # batch orchestration
     ├── artifacts.py    # output paths / name conflicts / failure cleanup
@@ -881,7 +873,8 @@ src/
 
 config/
 ├── config.yaml     # default configuration
-└── book.css        # EPUB stylesheet
+├── book.css        # default EPUB stylesheet
+└── styles/         # built-in stylesheets (novel / academic / modern)
 
 desktop/             # Windows desktop app
 docs/                # screenshots, design notes and acceptance material
