@@ -58,14 +58,14 @@ from pdf2epub.convert import convert_auto, load_config, planned_shards
 from pdf2epub.cover import COVER_QUALITY, COVER_WIDTH, CoverInfo, detect_cover
 from pdf2epub.cover import render_cover as render_cover_page
 from pdf2epub.epub.content import verify_content
-from pdf2epub.epub.pandoc import (MISSING_PANDOC_HINT, PandocError, PandocMissingError,                        build_epub, pandoc_available)
+from pdf2epub.epub.pandoc import (DEFAULT_CSS, MISSING_PANDOC_HINT, PandocError, PandocMissingError,                        build_epub, pandoc_available)
 from pdf2epub.epub.epubcheck import MAX_MESSAGES as EPUBCHECK_MAX_MESSAGES
 from pdf2epub.epub.epubcheck import resolve_mode, run_epubcheck
 from pdf2epub.epub.verify import (VerifyResult, archive_issue, fatal_issue, verify_epub)
 from pdf2epub.ir import Producer
 from pdf2epub.lang_detect import resolve_language
 from pdf2epub.metadata import first_heading, front_fields, pdf_document_meta, resolve_book_meta
-from pdf2epub.paths import config_file
+from pdf2epub.paths import book_css, config_file, resolve_css
 import pdf2epub.events as events
 #: 语言检测读取的正文前多少字符(整本读没必要,前几万字足够定脚本)
 LANG_SAMPLE_CHARS = 20000
@@ -470,10 +470,12 @@ def process_one(
     clean_options: CleanOptions | None = None,
     strict: bool = False,
     lang_override: str | None = None,
+    css: str | Path | None = None,
 ) -> TaskResult:
     """处理单个文件(PDF 或 Markdown),带重试与跳过。
 
     lang_override: 显式指定的 EPUB 语言(CLI `--lang` / 配置),优先于正文检测。
+    css: EPUB 样式文件(已由 :func:`pdf2epub.paths.resolve_css` 解析);None = 默认 book.css。
     """
     t0 = time.time()
     result = TaskResult(source=source)
@@ -510,10 +512,10 @@ def process_one(
                 result.backend, result.pdf_type = "markdown", "markdown"
                 return _process_markdown(source, work_root, output_dir, t0, result,
                                        safe_stem, out_epub.stem, clean_options, strict,
-                                       lang_override, config=config)
+                                       lang_override, config=config, css=css)
             return _process_pdf(source, config, work_root, output_dir,
                                 backend_override, t0, result, safe_stem, out_epub.stem,
-                                clean_options, strict, lang_override)
+                                clean_options, strict, lang_override, css=css)
 
         outcome, last_error = run_with_retries(
             _run_once, retries=retries, file_label=source.name, logger=logger,
@@ -585,7 +587,7 @@ def clean_stage(book_md: Path, *, backend: str, work: Path, source: Path,
 
 def _process_pdf(source, config, work_root, output_dir, backend_override, t0, result,
                  safe_stem, out_name, clean_options=None, strict=False,
-                 lang_override=None) -> TaskResult:
+                 lang_override=None, css=None) -> TaskResult:
     work = work_root / safe_stem
     detection = None                      # 手动指定后端时没有检测结果
     pages = 0                             # 本次的页数(进度分母 / 事件里的页数)
@@ -666,7 +668,7 @@ def _process_pdf(source, config, work_root, output_dir, backend_override, t0, re
                       lang=epub_language(conv.book_md, lang_override),
                       identifier=stable_identifier(source, out_name),
                       date=source_date(source), cover_image=cover,
-                      title_page=False)
+                      css=css or DEFAULT_CSS, title_page=False)
     events.stage("build", "done", cover=bool(cover))
     result.epub = epub
     events.stage("verify", "start")
@@ -730,7 +732,7 @@ def _normalize_newlines(text: str) -> str:
 
 def _process_markdown(source, work_root, output_dir, t0, result, safe_stem, out_name,
                       clean_options=None, strict=False, lang_override=None,
-                      config: dict | None = None) -> TaskResult:
+                      config: dict | None = None, css=None) -> TaskResult:
     work = work_root / safe_stem
     work.mkdir(parents=True, exist_ok=True)
     # 已有 Markdown:复制到统一 work 目录(连同 images/)
@@ -768,7 +770,7 @@ def _process_markdown(source, work_root, output_dir, t0, result, safe_stem, out_
                       out_name=out_name,
                       lang=epub_language(book_md, lang_override),
                       identifier=stable_identifier(source, out_name),
-                      date=source_date(source))
+                      date=source_date(source), css=css or DEFAULT_CSS)
     events.stage("build", "done", cover=False)
     result.epub = epub
     events.stage("verify", "start")
@@ -799,6 +801,7 @@ def process_batch(
     clean_options: CleanOptions | None = None,
     strict: bool = False,
     lang: str | None = None,
+    css: str | Path | None = None,
 ) -> list[TaskResult]:
     """批量处理,返回全部任务结果。单个失败不中断。
 
@@ -813,6 +816,10 @@ def process_batch(
 
     lang → EPUB dc:language 的显式覆盖(CLI `--lang`);为 None 时用配置 `language:`
     再回退到正文脚本检测。
+
+    css → EPUB 样式(CLI `--css` 的内置名或 .css 路径);为 None 时用配置 `css:`,
+    再回退到随包的 config/book.css。**在跑任何文件之前解析** —— 样式写错要当场报错,
+    而不是等第一本书(可能已经花掉云端 OCR 额度)转换完才失败。
 
     同一批输入里两个源文件解析出相同的输出名/工作目录时,它们会互相覆盖产物,后一个
     还会被 is_done() 判成「已完成」而静默跳过(交付物悄悄少一本)—— 这种冲突一律判
@@ -833,6 +840,10 @@ def process_batch(
     lang_override = lang or config.get("language") or None
     if lang_override:
         logger.info("EPUB 语言: %s(显式指定)", lang_override)
+    # 样式:CLI --css > config `css:` > 默认 book.css
+    css_file = resolve_css(css or config.get("css"))
+    if css_file != book_css():
+        logger.info("EPUB 样式: %s", css_file)
 
     sources = iter_sources(paths)
     if not sources:
@@ -859,6 +870,7 @@ def process_batch(
             clean_options=clean_options,
             strict=strict,
             lang_override=lang_override,
+            css=css_file,
         ))
 
     # 汇总
