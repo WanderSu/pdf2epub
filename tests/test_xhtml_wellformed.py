@@ -18,6 +18,7 @@ from pathlib import Path
 import pytest
 
 from conftest import build_epub as pandoc_epub
+from pdf2epub.epub.content import verify_content
 from pdf2epub.epub.pandoc import build_epub, escape_pseudo_html, normalize_xhtml_voids
 from pdf2epub.epub.verify import verify_epub
 #: 实测形态:云端 OCR 的「图片文字」块,出版社名后跟着换行标记与注释
@@ -61,6 +62,24 @@ def test_code_fence_is_untouched() -> None:
     assert normalize_xhtml_voids(src) == src
 
 
+@pytest.mark.parametrize("code", ["`<br>`", '`` `<img alt="图">` ``', r"\\`<br>`", "``<br>`"])
+def test_inline_code_is_untouched(code: str) -> None:
+    assert normalize_xhtml_voids(f"示例 {code}。第一行<br>第二行") == (
+        f"示例 {code}。第一行<br />第二行"
+    )
+
+
+@pytest.mark.parametrize("text", [
+    r"\`第一行<br>第二行\`",
+    "`第一行\n\n<br>第二行\n\n`",
+    "`第一行<br>第二行``",
+    '<span title="`">第一行<br>第二行</span><span title="`">结尾</span>',
+    "`<br>`{=html}",
+])
+def test_non_code_backticks_do_not_hide_raw_html(text: str) -> None:
+    assert normalize_xhtml_voids(text) == text.replace("<br>", "<br />")
+
+
 # ---------------------------------------------------------------- 端到端
 
 def _xhtml_docs(epub: Path) -> list[tuple[str, bytes]]:
@@ -82,6 +101,23 @@ def test_epub_from_ocr_style_markdown_is_well_formed(tmp_path: Path) -> None:
     # 换行仍然存在(归一化只改写法,不改语义)
     chapter = next(d for n, d in _xhtml_docs(epub) if "<br" in d.decode("utf-8"))
     assert "<br />" in chapter.decode("utf-8")
+
+
+def test_epub_preserves_literal_html_in_inline_code(tmp_path: Path) -> None:
+    work = tmp_path / "work"
+    work.mkdir()
+    md = work / "book.md"
+    md.write_text("# 样本书\n\n示例是 `<br>`。第一行<br>第二行。\n", encoding="utf-8")
+
+    epub = build_epub(md, work, tmp_path / "out", title="样本书")
+
+    assert verify_epub(epub).ok
+    chapter = next(ET.fromstring(data) for _, data in _xhtml_docs(epub) if b"<code>" in data)
+    assert chapter.findtext(".//{http://www.w3.org/1999/xhtml}code") == "<br>"
+    assert chapter.find(".//{http://www.w3.org/1999/xhtml}br") is not None
+    report = verify_content(md, epub)
+    assert report.stats["content_md_breaks"] == report.stats["content_epub_breaks"] == 1
+    assert not any(i.code == "content_breaks_lost" for i in report.issues)
 
 
 def test_pandoc_alone_leaves_bare_br_and_verifier_catches_it(tmp_path: Path) -> None:

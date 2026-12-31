@@ -157,6 +157,15 @@ AUTOLINK_RE = re.compile(r"<[A-Za-z][A-Za-z0-9+.-]{1,31}:[^<>]*>|<[^<>@\s]+@[^<>
 PROTECTED_RE = re.compile(
     r"(`+)(?:.+?)\1|\$\$.+?\$\$|\$[^$\n]+\$|\\\[.+?\\\]|\\\(.+?\\\)", re.S)
 
+#: 行内代码不跨空行，闭合反引号必须与开头等长。先识别转义与完整标签，
+#: 避免把转义的反引号或标签属性里的反引号误认为代码定界符。
+INLINE_CODE_OR_TAG_RE = re.compile(
+    r"\\[\\`]|(?P<ticks>`+)(?!`)"
+    r"(?:(?!\r?\n[ \t]*\r?\n)[\s\S])*?(?<!`)(?P=ticks)(?!`)"
+    r"(?P<raw>\{[ \t]*=[\w-]+[ \t]*\})?"
+    rf"|{TAG_LIKE_RE.pattern}"
+)
+
 
 def _escaped(match: re.Match) -> str:
     """`<foo bar>` → `\\<foo bar\\>`,pandoc 据此写出 `&lt;foo bar&gt;` 的文字。"""
@@ -269,6 +278,16 @@ def normalize_math_tags(text: str) -> str:
     return "".join(parts)
 
 
+def _is_inline_code(match: re.Match) -> bool:
+    # Pandoc 的原始格式属性(如 {=html})会输出原始标记,仍需处理。
+    return match.group("ticks") is not None and match.group("raw") is None
+
+
+def mask_inline_code(text: str) -> str:
+    """用非空白字符代替行内代码,统计换行时保留代码两侧的行尾和行首。"""
+    return INLINE_CODE_OR_TAG_RE.sub(lambda m: "`" if _is_inline_code(m) else m.group(0), text)
+
+
 def normalize_xhtml_voids(text: str) -> str:
     r"""把原始 HTML 的空元素写成自闭合形式(`<br>` → `<br />`)。
 
@@ -278,16 +297,21 @@ def normalize_xhtml_voids(text: str) -> str:
     章节就因为这一个标签整份失效)。归一化保留标签语义(换行仍然换行),只是把它
     写对。
 
-    只改正文里的原始 HTML;围栏代码块里的同名字样是示例文本,原样保留。
+    只改正文里的原始 HTML;围栏代码块和行内代码里的示例文本原样保留。
     """
     def fix(match: re.Match) -> str:
         tag = match.group("name")
         attrs = match.group("attrs").strip()
         return f"<{tag} {attrs} />" if attrs else f"<{tag} />"
 
+    def fix_unless_code(match: re.Match) -> str:
+        if _is_inline_code(match):
+            return match.group(0)
+        return VOID_TAG_RE.sub(fix, match.group(0))
+
     parts = FENCE_RE.split(text)
     for i in range(0, len(parts), 2):        # 奇数下标是围栏代码块
-        parts[i] = VOID_TAG_RE.sub(fix, parts[i])
+        parts[i] = INLINE_CODE_OR_TAG_RE.sub(fix_unless_code, parts[i])
     return "".join(parts)
 
 

@@ -341,6 +341,13 @@ def test_lost_links_warn(tmp_path: Path) -> None:
     assert any(i.code == "content_links_lost" for i in report.warnings)
 
 
+def test_inline_code_does_not_add_hard_breaks() -> None:
+    """代码里的示例不是换行;代码前后真实的换行与 Pandoc 原始 HTML 仍要计入。"""
+    assert markdown_hard_breaks("第一行  \n`<br>`  \n第三行") == 2
+    assert markdown_hard_breaks("``示例 `<br>`  \n续行``<br>正文") == 1
+    assert markdown_hard_breaks(r"\`换行<br>\` 和 `<br>`{=html}") == 2
+
+
 def test_ocr_picture_text_break_is_counted(tmp_path: Path) -> None:
     """云端 OCR 的图片文字块用原始 HTML `<br>` 分行,同样计入硬换行。"""
     src = tmp_path / "src"
