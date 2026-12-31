@@ -69,6 +69,11 @@ def test_inline_code_is_untouched(code: str) -> None:
     )
 
 
+def test_soft_wrap_inside_code_does_not_start_a_list() -> None:
+    src = "参数 `first\n- second<br>rest`。正文<br>换行"
+    assert normalize_xhtml_voids(src) == src.replace("正文<br>", "正文<br />")
+
+
 @pytest.mark.parametrize("text", [
     r"\`第一行<br>第二行\`",
     "`第一行\n\n<br>第二行\n\n`",
@@ -118,6 +123,26 @@ def test_epub_preserves_literal_html_in_inline_code(tmp_path: Path) -> None:
     report = verify_content(md, epub)
     assert report.stats["content_md_breaks"] == report.stats["content_epub_breaks"] == 1
     assert not any(i.code == "content_breaks_lost" for i in report.issues)
+
+
+@pytest.mark.parametrize("body", [
+    '<pre class="raw">\n示例 `前缀<br>换行`。\n</pre>',
+    "- 第一点 `\n- 第二点<br>下行 `",
+    "1. 第一点 `\n2. 第二点<br>下行 `",
+    "> - 第一点 `\n> - 第二点<br>下行 `",
+])
+def test_literal_ticks_do_not_hide_real_breaks_in_epub(tmp_path: Path, body: str) -> None:
+    """原始 pre 内的反引号和分属不同列表项的反引号都不会生成行内代码。"""
+    work = tmp_path / "work"
+    work.mkdir()
+    md = work / "book.md"
+    md.write_text(f"# 样本书\n\n{body}\n", encoding="utf-8")
+
+    epub = build_epub(md, work, tmp_path / "out", title="样本书")
+
+    assert verify_epub(epub).ok
+    report = verify_content(md, epub)
+    assert report.stats["content_md_breaks"] == report.stats["content_epub_breaks"] == 1
 
 
 def test_pandoc_alone_leaves_bare_br_and_verifier_catches_it(tmp_path: Path) -> None:

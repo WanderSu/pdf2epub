@@ -24,6 +24,7 @@ import shutil
 import subprocess
 import sys
 import zipfile
+from collections.abc import Callable
 from pathlib import Path
 from xml.sax.saxutils import escape
 
@@ -157,11 +158,13 @@ AUTOLINK_RE = re.compile(r"<[A-Za-z][A-Za-z0-9+.-]{1,31}:[^<>]*>|<[^<>@\s]+@[^<>
 PROTECTED_RE = re.compile(
     r"(`+)(?:.+?)\1|\$\$.+?\$\$|\$[^$\n]+\$|\\\[.+?\\\]|\\\(.+?\\\)", re.S)
 
-#: 行内代码不跨空行，闭合反引号必须与开头等长。先识别转义与完整标签，
-#: 避免把转义的反引号或标签属性里的反引号误认为代码定界符。
+#: 行内代码的定界符必须等长,不能跨段落或列表项(包括引用中的列表)。
+#: Pandoc 在原始 <pre> 块里不解释反引号,其中的 HTML 仍要按原始标签处理。
+_LIST_MARKER = re.compile(r"^[ \t]*(?:>[ \t]*)*(?:[-+*]|\d+[.)])[ \t]", re.M)
+_BLANK_LINE = re.compile(r"\r?\n[ \t]*\r?\n")
 INLINE_CODE_OR_TAG_RE = re.compile(
-    r"\\[\\`]|(?P<ticks>`+)(?!`)"
-    r"(?:(?!\r?\n[ \t]*\r?\n)[\s\S])*?(?<!`)(?P=ticks)(?!`)"
+    r"(?is:<pre\b[^<>]*>.*?</pre\s*>)|\\[\\`]|(?P<ticks>`+)(?!`)"
+    rf"(?:(?!{_BLANK_LINE.pattern})[\s\S])*?(?<!`)(?P=ticks)(?!`)"
     r"(?P<raw>\{[ \t]*=[\w-]+[ \t]*\})?"
     rf"|{TAG_LIKE_RE.pattern}"
 )
@@ -283,9 +286,24 @@ def _is_inline_code(match: re.Match) -> bool:
     return match.group("ticks") is not None and match.group("raw") is None
 
 
+def _replace_inline_tokens(text: str, replace: Callable[[re.Match], str]) -> str:
+    """分列表项匹配,避免前一项落单的反引号吃掉后一项的代码定界符。"""
+    parts = []
+    start = 0
+    previous = None
+    for item in _LIST_MARKER.finditer(text):
+        # 正文软换行后单独一个“- ”可能仍在行内代码里,只隔开同段里的相邻项。
+        if previous is not None and not _BLANK_LINE.search(text, previous, item.start()):
+            parts.append(INLINE_CODE_OR_TAG_RE.sub(replace, text[start:item.start()]))
+            start = item.start()
+        previous = item.end()
+    parts.append(INLINE_CODE_OR_TAG_RE.sub(replace, text[start:]))
+    return "".join(parts)
+
+
 def mask_inline_code(text: str) -> str:
     """用非空白字符代替行内代码,统计换行时保留代码两侧的行尾和行首。"""
-    return INLINE_CODE_OR_TAG_RE.sub(lambda m: "`" if _is_inline_code(m) else m.group(0), text)
+    return _replace_inline_tokens(text, lambda m: "`" if _is_inline_code(m) else m.group(0))
 
 
 def normalize_xhtml_voids(text: str) -> str:
@@ -311,7 +329,7 @@ def normalize_xhtml_voids(text: str) -> str:
 
     parts = FENCE_RE.split(text)
     for i in range(0, len(parts), 2):        # 奇数下标是围栏代码块
-        parts[i] = INLINE_CODE_OR_TAG_RE.sub(fix_unless_code, parts[i])
+        parts[i] = _replace_inline_tokens(parts[i], fix_unless_code)
     return "".join(parts)
 
 
