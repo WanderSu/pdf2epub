@@ -24,6 +24,7 @@ import shutil
 import subprocess
 import sys
 import zipfile
+from collections.abc import Callable
 from pathlib import Path
 from xml.sax.saxutils import escape
 
@@ -157,6 +158,17 @@ AUTOLINK_RE = re.compile(r"<[A-Za-z][A-Za-z0-9+.-]{1,31}:[^<>]*>|<[^<>@\s]+@[^<>
 PROTECTED_RE = re.compile(
     r"(`+)(?:.+?)\1|\$\$.+?\$\$|\$[^$\n]+\$|\\\[.+?\\\]|\\\(.+?\\\)", re.S)
 
+#: 行内代码的定界符必须等长,不能跨段落或列表项(包括引用中的列表)。
+#: Pandoc 在原始 <pre> 块里不解释反引号,其中的 HTML 仍要按原始标签处理。
+_LIST_MARKER = re.compile(r"^[ \t]*(?:>[ \t]*)*(?:[-+*]|\d+[.)])[ \t]", re.M)
+_BLANK_LINE = re.compile(r"\r?\n[ \t]*\r?\n")
+INLINE_CODE_OR_TAG_RE = re.compile(
+    r"(?is:<pre\b[^<>]*>.*?</pre\s*>)|\\[\\`]|(?P<ticks>`+)(?!`)"
+    rf"(?:(?!{_BLANK_LINE.pattern})[\s\S])*?(?<!`)(?P=ticks)(?!`)"
+    r"(?P<raw>\{[ \t]*=[\w-]+[ \t]*\})?"
+    rf"|{TAG_LIKE_RE.pattern}"
+)
+
 
 def _escaped(match: re.Match) -> str:
     """`<foo bar>` → `\\<foo bar\\>`,pandoc 据此写出 `&lt;foo bar&gt;` 的文字。"""
@@ -269,6 +281,31 @@ def normalize_math_tags(text: str) -> str:
     return "".join(parts)
 
 
+def _is_inline_code(match: re.Match) -> bool:
+    # Pandoc 的原始格式属性(如 {=html})会输出原始标记,仍需处理。
+    return match.group("ticks") is not None and match.group("raw") is None
+
+
+def _replace_inline_tokens(text: str, replace: Callable[[re.Match], str]) -> str:
+    """分列表项匹配,避免前一项落单的反引号吃掉后一项的代码定界符。"""
+    parts = []
+    start = 0
+    previous = None
+    for item in _LIST_MARKER.finditer(text):
+        # 正文软换行后单独一个“- ”可能仍在行内代码里,只隔开同段里的相邻项。
+        if previous is not None and not _BLANK_LINE.search(text, previous, item.start()):
+            parts.append(INLINE_CODE_OR_TAG_RE.sub(replace, text[start:item.start()]))
+            start = item.start()
+        previous = item.end()
+    parts.append(INLINE_CODE_OR_TAG_RE.sub(replace, text[start:]))
+    return "".join(parts)
+
+
+def mask_inline_code(text: str) -> str:
+    """用非空白字符代替行内代码,统计换行时保留代码两侧的行尾和行首。"""
+    return _replace_inline_tokens(text, lambda m: "`" if _is_inline_code(m) else m.group(0))
+
+
 def normalize_xhtml_voids(text: str) -> str:
     r"""把原始 HTML 的空元素写成自闭合形式(`<br>` → `<br />`)。
 
@@ -278,16 +315,21 @@ def normalize_xhtml_voids(text: str) -> str:
     章节就因为这一个标签整份失效)。归一化保留标签语义(换行仍然换行),只是把它
     写对。
 
-    只改正文里的原始 HTML;围栏代码块里的同名字样是示例文本,原样保留。
+    只改正文里的原始 HTML;围栏代码块和行内代码里的示例文本原样保留。
     """
     def fix(match: re.Match) -> str:
         tag = match.group("name")
         attrs = match.group("attrs").strip()
         return f"<{tag} {attrs} />" if attrs else f"<{tag} />"
 
+    def fix_unless_code(match: re.Match) -> str:
+        if _is_inline_code(match):
+            return match.group(0)
+        return VOID_TAG_RE.sub(fix, match.group(0))
+
     parts = FENCE_RE.split(text)
     for i in range(0, len(parts), 2):        # 奇数下标是围栏代码块
-        parts[i] = VOID_TAG_RE.sub(fix, parts[i])
+        parts[i] = _replace_inline_tokens(parts[i], fix_unless_code)
     return "".join(parts)
 
 

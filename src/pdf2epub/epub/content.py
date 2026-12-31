@@ -21,7 +21,7 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
-from pdf2epub.epub.pandoc import strip_passthrough_html
+from pdf2epub.epub.pandoc import mask_inline_code, strip_passthrough_html
 from pdf2epub.epub.verify import VerifyResult, verify_epub
 from pdf2epub.page_result import page_marks, parse_pages
 #: Markdown 图片引用:![alt](路径) —— 只取文件名去重(不同目录同名视为同一张)
@@ -137,7 +137,7 @@ def markdown_hard_breaks(md: str) -> int:
     诗行、图片文字块这类「一行一行」的内容靠它才在阅读器里真的分行 ——
     pandoc 会把段落内的软换行渲染成空格,所以数不到硬换行就意味着被压成一行了。
     """
-    body = FENCE_RE.sub("", md)                           # 代码块里的换行不参与
+    body = mask_inline_code(FENCE_RE.sub("", md))          # 代码示例里的 <br> 不产生换行
     return len(TRAILING_BREAK_RE.findall(body)) + len(RAW_BR_RE.findall(body))
 
 
